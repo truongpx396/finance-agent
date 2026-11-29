@@ -34,6 +34,8 @@ does not know is ignored, and `shared/api/contract.test.ts` fails when the contr
   a global Enter would approve a write for someone typing. Every answer names the pause it was shown (`approval_id`).
 - A step reads: the server's label, then its `subject` (what the call is about). The page never takes either from the arguments.
 - A step's icon is its tier, by shape. Handing work to a specialist has its own (a robot): drawn like the others, never an emoji.
+- A composer toggle may only make a turn stricter, and the message it was sent with says so.
+- A browser notification is for a new approval while the tab is hidden, asked for by a click, and shows the title only.
 - Say an answer took effect only once the stream goes on. A refused or failed answer reads the pause again and shows the card.
 - Show no control the server cannot honour: no "edit", no "always allow".
 
@@ -55,6 +57,10 @@ does not know is ignored, and `shared/api/contract.test.ts` fails when the contr
 Every area that reads data has four: loading (a skeleton, not "Loading…"), empty (what to do next), failed (`Couldn't load … · Retry`) and, for a
 live turn, disconnected (`Reconnecting… picks up where it left off`).
 Signed out is not a failure: say to sign in, read nothing, and offer no Retry.
+
+## Domains
+
+Which domains exist, their names and what they are for come from `GET /v1/runtime`. The page names none. A domain's dot is decoration beside its name.
 
 ## Motion
 
