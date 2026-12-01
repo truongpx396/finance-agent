@@ -24,7 +24,9 @@ from app.core.config import (
 )
 from app.core.security import SecurityCtx
 
-MAX_ITERATIONS = 10  # safety budget: LLM loop iterations, per turn (see validate_input's reset)
+# Safety budget: LLM calls per turn (validate_input resets it). Was 10; qualifying a lead takes 7 to 9, and on the medium model 2 of 6 such turns ran out
+# after their writes and apologised.
+MAX_ITERATIONS = 15
 MIN_ANSWER_LENGTH = 10
 MAX_TOOL_CALLS_PER_TURN = 5  # safety budget: simultaneous tool calls from one LLM turn
 HISTORY_TOKEN_CEILING = 24000  # bounds the only unbounded input in State
@@ -64,10 +66,12 @@ CONTEXT_GAP_REASON = "context_gap"
 # pattern 46) — separate from the constants above; a subagent's own
 # graph_edge_route_after_agent is bound to THESE via functools.partial, independent of
 # the parent turn's remaining budget. Hardcoded (not Settings-backed) as a
-# loop-count safety net, unlike MAX_SUBAGENT_COST_USD_PER_RUN
+# loop safety net, unlike MAX_SUBAGENT_COST_USD_PER_RUN
 # (app/core/config.py, IS Settings-backed — a $ policy knob, not a safety net).
 MAX_SUBAGENT_ITERATIONS = 6
-MAX_SUBAGENT_TOKENS_PER_RUN = 4000
+# Cumulative across the run's own calls. 4,000 was passed by a specialist's second call (measured runs used 1,400 to 5,400 tokens in two or three
+# calls), so a second round of tools was refused. The cost ceiling above bounds what the work costs.
+MAX_SUBAGENT_TOKENS_PER_RUN = 12_000
 
 
 # Bump only on a genuinely incompatible State/topology change (a renamed/
