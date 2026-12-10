@@ -29,8 +29,8 @@ a fee netted off a payment, one transfer for two invoices, the same bill paid tw
 controller where a period stands and what needs a person.
 
 The one rule the design is built around: **the model never produces or changes a number.** A typed tool computes each figure from the ledger with rules a person can read; the model
-chooses the tool, quotes what it returns with its source, and explains the exceptions. What it cannot place stays `unmatched` for a person. It has no write tool today: it proposes,
-and a person decides.
+chooses the tool, quotes what it returns with its source, and explains the exceptions. What it cannot place stays `unmatched` for a person. Its only writes record a decision a person approved (a match for the books, a hold on a payment); it
+never pays, posts to an ERP or changes where a vendor is paid.
 
 ```text
 question ──► model picks a typed, read-only tool ──► tool reads the tenant's ledger ──► app/core/reconciliation.py decides each line
@@ -42,8 +42,8 @@ question ──► model picks a typed, read-only tool ──► tool reads the 
 
 | | |
 |---|---|
-| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill) · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
-| **Not built yet, in order** | Pending actions with an idempotency key and a hold on a likely duplicate · the nightly close as a system run, and vendor mail (bank-detail changes) through the mailbox watcher's fraud checks |
+| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`post_match`, `hold_payment`) in a pending-actions table, the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
+| **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or bank-feed connector |
 | **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or bank-feed integration (the ledger is loaded by a script) |
 
 The reasoning, the planted problems and the open gaps are in [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md).
@@ -109,6 +109,7 @@ cp .env.example .env                                # then the keys it asks for
 make up                                             # Postgres, Redis, Qdrant, LiteLLM, Langfuse, ...
 # `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
 make finance-load TENANT=ecorp                      # replaces that tenant's ledger with the seeded month
+make finance-close ARGS=--dry-run                   # what the nightly close would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
 make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent
 # or the terminal:  AGENT_DOMAIN=finance make chat
@@ -123,8 +124,9 @@ From the [constitution](.specify/memory/constitution.md), whose non-negotiable p
 because the data is a company's bank lines.
 
 - 🏢 **Tenant isolation fails closed.** The tenant comes from the verified request, never from message text or a tool argument; every `fin_*` statement names it, and a test proves another tenant's agent reads nothing.
-- ✋ **Approval is mandatory.** Every tool declares `read_only`, `mutating` or `outward`; a write or an outward call pauses for a person. The finance tools are all `read_only`, and a write added later must declare itself.
-- 1️⃣ **A write happens once.** Mutating tools run through `app/core/tool_idempotency.py::idempotent` and a row-level unique key, so a retried or replayed call posts nothing twice. Nothing in finance writes yet; this is the rule the pending-actions work is built on.
+- ✋ **Approval is mandatory.** Every tool declares `read_only`, `mutating` or `outward`; a write or an outward call pauses for a person. The finance reads are `read_only`; `post_match` and `hold_payment` are `mutating`, wait for an approver, and are never auto-approvable.
+- 1️⃣ **A write happens once.** Mutating tools run through `app/core/tool_idempotency.py::idempotent` and a row-level unique key, so a retried or replayed call posts nothing twice. A match or a hold is also keyed by the decision itself (kind, invoice, line), so a replayed turn under a new call id records nothing new.
+- 🪪 **A bank-detail email never changes where a vendor is paid.** The watcher's fraud checks run first; the playbook only holds the vendor's unsettled invoices and tells the controller to confirm by phone on the number already on file. No tool edits a vendor.
 - 🔢 **Figures come from tools.** An answer that states a number no tool returned this turn is sent back, and replaced if it repeats; the tools add up amounts per currency, so a total is a result and not a guess.
 - 🧾 **Text from outside is data.** A bank memo or a payer's name is framed as untrusted before the model sees it, and a test plants a closing tag in a memo to prove it cannot end the frame.
 
@@ -164,6 +166,7 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 
 - The agent has not been run against a live model on the finance tools; the tests drive them directly. `make prompt-check` and a live run are the check for the prompt and the tool descriptions.
 - Matching is exact-amount and vendor-name based. Not covered: one payment for several invoices with no numbers in the memo, an invoice split across payers, conversion between invoice and payment currency, fuzzy matching of memos.
+- Nothing reads the pending-actions table yet, so a hold blocks nothing until a payment run does; there is no tool or job that lifts one. The classifier's choice of `vendor_billing` is scripted in the mail-catalog replay and unmeasured against a model.
 - The ledger is loaded by a script from the seeded month. There is no ERP or bank-feed connector (camt.053, MT940, BAI2, Plaid, a NetSuite or Xero API); a pilot's first step is one of them, read-only.
 - One tenant's whole ledger is decided on each call. Fine for a month of a mid-size company; a year of a large one would want the decisions stored.
 

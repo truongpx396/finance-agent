@@ -18,6 +18,7 @@ from app.ports.outbound import sessions as session_ports
 from app.ports.outbound import storage as storage_ports
 from app.ports.outbound import trails as trail_ports
 from app.ports.outbound.cost import Override
+from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.approval_hints import RecordingApprovalHints
 from tests.fakes.conformance import mismatches
 from tests.fakes.connectors import InMemoryConnectorStore, RecordingConnectorSink
@@ -58,6 +59,7 @@ FAKES = [
     (mail_ports.mail_store, InMemoryMailStore),
     (notice_ports.notice_store, InMemoryNoticeStore),
     (finance_ports.ledger_store, InMemoryLedgerStore),
+    (finance_ports.action_store, InMemoryActionStore),
 ]
 
 

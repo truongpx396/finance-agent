@@ -16,7 +16,7 @@ def _tools_of(domain: str) -> set[str]:
 def test_every_default_route_names_a_skill_its_domain_owns_and_a_name_the_api_accepts():
     skills = load_skills()
     routes = parse_routes(Settings().mail_routes)
-    assert set(routes) == {"complaint", "outage", "lead"}
+    assert set(routes) == {"complaint", "outage", "lead", "vendor_billing"}
     for category, route in routes.items():
         assert route.domain in DOMAINS, category
         assert valid_playbook(route.playbook), route
@@ -33,4 +33,4 @@ def test_each_playbook_starts_by_reading_the_item():
     skills = load_skills()
     for route in parse_routes(Settings().mail_routes).values():
         body = skills[route.playbook].body
-        assert body.index("`read_mail`") < min(body.find(f"`{name}`") for name in ("create_ticket", "log_incident", "log_lead_interaction") if f"`{name}`" in body)
+        assert body.index("`read_mail`") < min(body.find(f"`{name}`") for name in ("create_ticket", "log_incident", "log_lead_interaction", "hold_payment") if f"`{name}`" in body)

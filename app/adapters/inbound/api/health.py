@@ -181,6 +181,7 @@ APPDATA_TABLES: tuple[tuple[str, str], ...] = (
     ("answer_trails", "38-answer-trails.sql"),
     ("fin_vendor_names", "39-finance-ledger.sql"),
     ("fin_invoices", "39-finance-ledger.sql"),
+    ("fin_pending_actions", "40-finance-actions.sql"),
     ("fin_bank_lines", "39-finance-ledger.sql"),
     ("fin_rejected_rows", "39-finance-ledger.sql"),
 )

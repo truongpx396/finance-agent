@@ -563,7 +563,9 @@ class Settings(BillingSettings):
     mail_watch_backfill_hours: int = Field(default=24, ge=1)  # how far back the first pass, and a pass that lost its cursor, looks
     mail_watch_autonomous: bool = False  # ask for autonomous mode for a `clean` message; the API still honours it only in SYSTEM_RUN_AUTONOMOUS_DOMAINS (constitution Principle II)
     # category=domain:playbook, comma separated. A category with no entry, or a domain not in SYSTEM_RUN_DOMAINS, is "unplaced": a digest line, no run.
-    mail_routes: str = "complaint=support:mail-customer-complaint,outage=ops:mail-incident-report,lead=sales:mail-inbound-lead"
+    mail_routes: str = (
+        "complaint=support:mail-customer-complaint,outage=ops:mail-incident-report,lead=sales:mail-inbound-lead,vendor_billing=finance:mail-vendor-bank-change"
+    )
     mail_known_domains: str = ""  # domains the team deals with (customers, vendors, the company's own): a sender that is ALMOST one of them is a lookalike
     mail_body_max_chars: int = Field(default=20_000, ge=1_000, le=200_000)  # what is stored of a message's text; the rest is cut and the row says so
     mail_retention_days: int = Field(default=30, ge=1)  # a stored message, body included, is deleted this long after it was received

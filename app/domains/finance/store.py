@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.core.reconciliation import BankLine, Invoice
+from app.domains.finance.ports import PendingAction
 from app.platform.sql_store import get_connection
 
 
@@ -65,3 +66,45 @@ async def replace_ledger(
             )
         for row_id, source, reason in rejected:
             await conn.execute("INSERT INTO fin_rejected_rows (tenant, id, source, reason) VALUES (%s, %s, %s, %s)", [tenant, row_id, source, reason])
+
+
+async def record_action(
+    tenant: str,
+    proposed_by: str,
+    kind: str,
+    invoice_id: str,
+    bank_line_id: str | None,
+    reason: str,
+    amount: Decimal,
+    currency: str,
+    idempotency_key: str,
+    tool_call_id: str,
+) -> tuple[int, bool]:
+    """One pending action, exactly once at the row. Two keys can refuse the insert: `tool_call_id` (this very call, replayed) and `(tenant, idempotency_key)` (the same decision
+    proposed again under a new call id, which `idempotent()` cannot see). Either way nothing is inserted and the row already there is read back."""
+    insert = (
+        "INSERT INTO fin_pending_actions (tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(insert, [tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key])
+        row = await cur.fetchone()
+        if row is not None:
+            return int(row[0]), True
+        cur = await conn.execute(
+            "SELECT id FROM fin_pending_actions WHERE tenant = %s AND (idempotency_key = %s OR tool_call_id = %s) ORDER BY id LIMIT 1", [tenant, idempotency_key, tool_call_id]
+        )
+        existing = await cur.fetchone()
+    if existing is None:
+        raise RuntimeError("a pending action was refused by a constraint but no row holds its keys")  # a CHECK, not a conflict: let the tool's timeout/idempotency layer report it
+    return int(existing[0]), False
+
+
+async def open_actions(tenant: str, kind: str | None = None) -> list[PendingAction]:
+    sql = (
+        "SELECT id, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by FROM fin_pending_actions "
+        "WHERE tenant = %s AND status = 'open' AND (%s::text IS NULL OR kind = %s) ORDER BY id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, kind, kind])
+        return [PendingAction(id, k, inv, line, reason, Decimal(amount), ccy, by) for id, k, inv, line, reason, amount, ccy, by in await cur.fetchall()]

@@ -20,7 +20,7 @@ from tests.domains.finance.conftest import CONFIG, NOVEMBER
 
 
 def test_every_finance_tool_only_reads_and_the_manifest_offers_it():
-    assert {t.name for t in TOOLS} == {"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position"}
+    assert {t.name for t in TOOLS} == {"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position", "read_mail", "count_similar_mail"}
     assert set(TOOL_CAPABILITIES.values()) == {"read_only"}
     assert {t.name for t in TOOLS} <= set(FINANCE_MANIFEST.allowed_tools)
     assert FINANCE_DOMAIN_PLUGIN.tool_capabilities()["skill_search"] == "read_only"
