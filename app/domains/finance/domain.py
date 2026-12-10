@@ -65,5 +65,7 @@ FINANCE_MANIFEST = AgentManifest(
     icon="calculator",
     # Every fact it may state is in a tool's result, so nothing is retrieved before the model runs, and an answer is not followed by a second model call for follow-up chips.
     prefetch="never",
+    # Money: a figure in an answer must be one a tool returned (pattern 180). The model quotes; the ledger's rules compute.
+    numbers_from_tools=True,
     suggest_followups=False,
 )

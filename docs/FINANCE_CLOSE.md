@@ -31,6 +31,10 @@ Policy numbers, not mathematics: a shortfall of at most 1.5% of the invoice and 
 
 Not yet run against a live model: the tool descriptions and the prompt are checked by `make prompt-check` (cases in `scripts/checks/prompt_behaviour.yaml`), which needs one.
 
+## Built: the number check
+
+An answer may state only figures a tool returned (pattern 180, `docs/GRAPH_PATTERNS.md`): `AgentManifest.numbers_from_tools` (finance sets it) turns on the `ungrounded_number` output check, which compares every number the answer states, by value, with this turn's tool results and the person's own message, sends an invented, summed, rounded or derived figure back, and replaces an answer that keeps doing it. Strict on the answer (not a list marker, citation, identifier or date), liberal on the sources. A value-level check: a wrong figure that equals another in the results passes.
+
 ## What the score does and does not show
 
 The sample scores 1.00 precision and recall on every outcome. **That is a regression guard, not an accuracy claim**: the data was written by the same hand as the rules,
@@ -40,6 +44,5 @@ across several payments from different payers, currency conversion between invoi
 
 ## Not built yet (in order)
 
-1. An output check that every number in an answer appears in this turn's tool output (nothing like it exists yet: `skipped_tool` only covers a figure a skill names).
-2. A pending-actions table with an idempotency key, so an approved match posts once and a retry posts nothing (Principle IV), and a hold on a likely duplicate before the payment run.
-3. The nightly close as a system run (`specs/032`), and vendor mail (bank-detail changes) through the mailbox watcher's fraud checks (`specs/033`).
+1. A pending-actions table with an idempotency key, so an approved match posts once and a retry posts nothing (Principle IV), and a hold on a likely duplicate before the payment run.
+2. The nightly close as a system run (`specs/032`), and vendor mail (bank-detail changes) through the mailbox watcher's fraud checks (`specs/033`).
