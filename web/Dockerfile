@@ -16,7 +16,7 @@ RUN npm run build \
     && sed -i 's/__AGENT_AUTH__/{{include "agent-auth.tmpl" | html}}/' dist/index.html
 
 # The same Caddy release the front door runs (deploy/dev/gateway.yml).
-FROM caddy:2.11.7@sha256:504a44d7d74bd2bc28a66afc4774912fc21223ca8a67734af1c54ab2f999b489 AS runtime
+FROM caddy:2.11.8@sha256:4fcafa98afd1c2e642e353e3c5cf9ddbe892fcee14bc990e7ba2c5b78e51f9cf AS runtime
 # `apk upgrade`: security patches for what the base image already holds, as the app image does. The official binary also carries a file capability (to bind
 # ports under 1024), and with `cap_drop: ALL` the kernel refuses to start such a file at all; this server listens on 8080 and needs none.
 RUN apk upgrade --no-cache \
