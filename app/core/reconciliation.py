@@ -1,0 +1,303 @@
+"""Bank reconciliation, the pure half: the part of the close an agent must never do by itself.
+
+A bank line is paired with an ERP invoice by rules a person can read (an invoice number in the memo, a vendor name from a table, an exact amount), and every
+decision carries the sentence that justifies it. What the rules cannot settle is left `UNMATCHED` for a person; nothing here guesses, and nothing here writes.
+The model's job (later) is to explain the exceptions this module returns and to draft the follow-up, never to produce or change a number.
+
+Pure, so it lives in `app/core` beside the other pure halves (`system_runs.py`): standard library only, no store, no clock, no model. The finance module's tools and its
+store (the invoices and bank lines these functions read) join it in `app/domains/finance/`. The rows it reads are cleaned first by `clean_bank_rows`, which says what it left out and why, so a
+report can quote "3 of 52 rows excluded" instead of dropping them silently.
+"""
+import difflib
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+from enum import StrEnum
+
+# Decimal places a currency's amounts carry. A VND amount with a fraction is a bad row, not a rounding to do.
+CURRENCY_EXPONENT: Mapping[str, int] = {"USD": 2, "SGD": 2, "VND": 0}
+
+# A payment short of its invoice by at most this share (and at most the cap below) is read as a bank fee or an FX rounding netted off, not a partial payment.
+# Bigger shortfalls are partial payments. Both are flagged for a person; the numbers are policy, not mathematics.
+FEE_TOLERANCE_PCT = Decimal("0.015")
+FEE_TOLERANCE_CAP: Mapping[str, Decimal] = {"USD": Decimal(50), "SGD": Decimal(70), "VND": Decimal(1_200_000)}
+
+# A counterparty that is not in the alias table is taken for a vendor only when it is close to exactly one of them.
+FUZZY_MIN_RATIO = 0.88
+FUZZY_MIN_MARGIN = 0.05
+
+# Words that distinguish a company's legal form or a branch, not the company: "Acme Corp", "ACME CORPORATION LTD" and "ACME CORP SG" are one name.
+_NAME_NOISE = frozenset({"corp", "corporation", "ltd", "limited", "co", "inc", "pte", "llc", "sg", "vn", "us", "the"})
+
+
+class RowError(ValueError):
+    """One bank row cannot be read; the message is what the data-quality report says."""
+
+
+class Outcome(StrEnum):
+    MATCHED = "matched"
+    PARTIAL = "partial"
+    FEE_NETTED = "fee_netted"
+    DUPLICATE = "duplicate"
+    UNMATCHED = "unmatched"
+
+
+@dataclass(frozen=True)
+class SourceFormat:
+    """How one bank writes a date and a number. Written down per source, never guessed: `03/04/2026` is two different days."""
+
+    date: str
+    decimal: str
+    thousands: str
+
+
+SOURCE_FORMATS: Mapping[str, SourceFormat] = {
+    "bank_a": SourceFormat(date="%Y-%m-%d", decimal=".", thousands=","),
+    "bank_b": SourceFormat(date="%d/%m/%Y", decimal=",", thousands="."),
+}
+
+
+@dataclass(frozen=True)
+class Invoice:
+    id: str
+    vendor: str
+    number: str
+    amount: Decimal
+    currency: str
+
+
+@dataclass(frozen=True)
+class BankLine:
+    id: str
+    posted: date
+    amount: Decimal
+    currency: str
+    memo: str
+    counterparty: str
+
+
+@dataclass(frozen=True)
+class Decision:
+    line_id: str
+    outcome: Outcome
+    invoice_ids: tuple[str, ...]
+    reason: str  # the evidence, in a sentence a controller can check against the two source rows
+    needs_review: bool  # True for everything but a match whose vendor name was in the table
+    residual: Decimal | None = None  # what is still owed (partial) or was netted off (fee), in the invoice's currency
+
+
+@dataclass(frozen=True)
+class CleanResult:
+    source: str
+    lines: tuple[BankLine, ...]
+    rejected: tuple[tuple[str, str], ...]  # (row id, why)
+
+    def summary(self) -> str:
+        total = len(self.lines) + len(self.rejected)
+        text = f"{self.source}: {len(self.rejected)} of {total} rows excluded"
+        return text + (": " + "; ".join(f"{rid} ({why})" for rid, why in self.rejected) if self.rejected else "")
+
+
+def parse_amount(raw: str, currency: str, fmt: SourceFormat) -> Decimal:
+    exponent = CURRENCY_EXPONENT.get(currency)
+    if exponent is None:
+        raise RowError(f"currency {currency!r} is not one this module knows")
+    text = raw.strip().replace(fmt.thousands, "").replace(fmt.decimal, ".")
+    if not text:
+        raise RowError("amount is missing")
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise RowError(f"amount {raw!r} is not a number") from None
+    step = Decimal(1).scaleb(-exponent)
+    if value != value.quantize(step):
+        raise RowError(f"amount {raw!r} has more decimals than {currency} allows")
+    if value <= 0:
+        raise RowError(f"amount {raw!r} is not a payment")
+    return value.quantize(step)
+
+
+def parse_date(raw: str, fmt: SourceFormat) -> date:
+    try:
+        return datetime.strptime(raw.strip(), fmt.date).date()  # a calendar day from a statement: no time zone in it
+    except ValueError:
+        raise RowError(f"date {raw!r} is not {fmt.date}") from None
+
+
+def clean_bank_rows(source: str, rows: Iterable[Mapping[str, str]]) -> CleanResult:
+    """Rows as a bank wrote them (`id`, `date`, `amount`, `currency`, `memo`, `counterparty`) to `BankLine`s; a row that cannot be read is reported, not repaired."""
+    fmt = SOURCE_FORMATS[source]
+    lines: list[BankLine] = []
+    rejected: list[tuple[str, str]] = []
+    for row in rows:
+        try:
+            lines.append(
+                BankLine(
+                    id=row["id"],
+                    posted=parse_date(row["date"], fmt),
+                    amount=parse_amount(row["amount"], row["currency"], fmt),
+                    currency=row["currency"],
+                    memo=row["memo"].strip(),
+                    counterparty=row["counterparty"].strip(),
+                )
+            )
+        except RowError as err:
+            rejected.append((row["id"], str(err)))
+    return CleanResult(source, tuple(lines), tuple(rejected))
+
+
+def normalize_name(name: str) -> str:
+    tokens = re.sub(r"[^a-z0-9]+", " ", name.casefold()).split()
+    return " ".join(t for t in tokens if t not in _NAME_NOISE)
+
+
+class VendorDirectory:
+    """The vendor mapping table a person can read and correct: vendor id -> every name the vendor appears under."""
+
+    def __init__(self, names: Mapping[str, Sequence[str]]) -> None:
+        self._by_name: dict[str, str] = {}
+        for vendor, aliases in names.items():
+            for alias in aliases:
+                owner = self._by_name.setdefault(normalize_name(alias), vendor)
+                if owner != vendor:
+                    raise ValueError(f"the name {alias!r} is listed under both {owner} and {vendor}")
+
+    def resolve(self, counterparty: str) -> tuple[str, str] | None:
+        """(vendor id, "alias" | "fuzzy"), or None when the name is no vendor's or is as close to two vendors as to one."""
+        key = normalize_name(counterparty)
+        if key in self._by_name:
+            return self._by_name[key], "alias"
+        best: dict[str, float] = defaultdict(float)
+        for known, vendor in self._by_name.items():
+            best[vendor] = max(best[vendor], difflib.SequenceMatcher(None, key, known).ratio())
+        ranked = sorted(best.items(), key=lambda item: item[1], reverse=True)
+        if ranked and ranked[0][1] >= FUZZY_MIN_RATIO and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= FUZZY_MIN_MARGIN):
+            return ranked[0][0], "fuzzy"
+        return None
+
+
+_INVOICE_REF = re.compile(r"\binv(?:oice)?[\s\-#.:_]*0*(\d+)\b|#\s*0*(\d+)\b", re.IGNORECASE)
+_BARE_NUMBER = re.compile(r"^\s*0*(\d{1,6})\s*$")
+
+
+def invoice_key(number: str) -> int | None:
+    """`INV-0042`, `0042` and `42` are one invoice. None when there is no number in the text."""
+    found = re.search(r"\d+", number)
+    return int(found.group()) if found and int(found.group()) > 0 else None
+
+
+def memo_invoice_keys(memo: str) -> list[int]:
+    """The invoice numbers a bank memo names, once each. `INV 00` (a memo the bank cut short) names none."""
+    keys: list[int] = []
+    bare = _BARE_NUMBER.match(memo)
+    candidates = [bare.group(1)] if bare else [m.group(1) or m.group(2) for m in _INVOICE_REF.finditer(memo)]
+    for text in candidates:
+        number = int(text)
+        if number > 0 and number not in keys:
+            keys.append(number)
+    return keys
+
+
+def find_duplicate_invoices(invoices: Iterable[Invoice]) -> list[tuple[Invoice, ...]]:
+    """Invoices of one vendor with the same number, currency and amount, written however: the same bill entered twice (once from the PDF, once from the statement)."""
+    groups: dict[tuple[str, int | None, str, Decimal], list[Invoice]] = defaultdict(list)
+    for inv in invoices:
+        groups[(inv.vendor, invoice_key(inv.number), inv.currency, inv.amount)].append(inv)
+    return [tuple(g) for key, g in sorted(groups.items(), key=lambda kv: kv[1][0].id) if len(g) > 1 and key[1] is not None]
+
+
+@dataclass
+class _Ledger:
+    """What the pass has already applied, so a second payment to a settled invoice is seen as one."""
+
+    paid: dict[str, Decimal] = field(default_factory=dict)
+    settled_by: dict[str, str] = field(default_factory=dict)  # invoice id -> the line that settled it
+
+    def remaining(self, inv: Invoice) -> Decimal:
+        return inv.amount - self.paid.get(inv.id, Decimal(0))
+
+
+def reconcile(
+    lines: Iterable[BankLine], invoices: Iterable[Invoice], vendors: VendorDirectory, *, fee_pct: Decimal = FEE_TOLERANCE_PCT
+) -> list[Decision]:
+    """One decision per line, in posting order. Never raises on a line it cannot place: that is an `UNMATCHED` with the reason."""
+    all_invoices = list(invoices)
+    by_key: dict[int, list[Invoice]] = defaultdict(list)
+    for inv in all_invoices:
+        key = invoice_key(inv.number)
+        if key is not None:
+            by_key[key].append(inv)
+    ledger = _Ledger()
+    return [_decide(line, all_invoices, by_key, vendors, ledger, fee_pct) for line in sorted(lines, key=lambda ln: (ln.posted, ln.id))]
+
+
+def _unmatched(line: BankLine, reason: str) -> Decision:
+    return Decision(line.id, Outcome.UNMATCHED, (), reason, needs_review=True)
+
+
+def _decide(
+    line: BankLine, invoices: list[Invoice], by_key: dict[int, list[Invoice]], vendors: VendorDirectory, ledger: _Ledger, fee_pct: Decimal
+) -> Decision:
+    resolved = vendors.resolve(line.counterparty)
+    keys = memo_invoice_keys(line.memo)
+    if len(keys) > 1:
+        return _unmatched(line, f"the memo names {len(keys)} invoices ({', '.join(str(k) for k in keys)}): a payment covering several is split by a person")
+    if keys:
+        same_number = [i for i in by_key.get(keys[0], []) if i.currency == line.currency]
+        if resolved is None:
+            return _unmatched(line, f"the memo names invoice {keys[0]} but {line.counterparty!r} is not a known vendor")
+        found = [i for i in same_number if i.vendor == resolved[0]]
+        if not found:
+            owners = sorted({i.vendor for i in same_number})
+            detail = f"it belongs to {', '.join(owners)}" if owners else "there is no such invoice in this currency"
+            return _unmatched(line, f"the memo names invoice {keys[0]} but the payer is {resolved[0]} and {detail}")
+        inv, rule = found[0], f"invoice number {keys[0]} in the memo"
+    else:
+        if resolved is None:
+            return _unmatched(line, f"no invoice number in the memo and {line.counterparty!r} is not a known vendor")
+        open_same_amount = [
+            i
+            for i in invoices
+            if i.vendor == resolved[0] and i.currency == line.currency and i.id not in ledger.settled_by and ledger.remaining(i) == line.amount
+        ]
+        if len(open_same_amount) != 1:
+            why = "no open invoice of that amount" if not open_same_amount else f"{len(open_same_amount)} open invoices of that amount"
+            return _unmatched(line, f"no invoice number in the memo, and {resolved[0]} has {why}")
+        inv, rule = open_same_amount[0], "vendor and exact amount (the memo names no invoice)"
+    return _settle(line, inv, rule, ledger, fee_pct, vendor_in_table=resolved[1] == "alias")
+
+
+def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, fee_pct: Decimal, *, vendor_in_table: bool) -> Decision:
+    if inv.id in ledger.settled_by:
+        return Decision(
+            line.id, Outcome.DUPLICATE, (inv.id,),
+            f"{inv.number} was already settled by {ledger.settled_by[inv.id]}; this is a second payment of {line.amount} {line.currency}",
+            needs_review=True,
+        )  # fmt: skip
+    remaining = ledger.remaining(inv)
+    if line.amount > remaining:
+        return _unmatched(line, f"{rule}, but {line.amount} is more than the {remaining} still open on {inv.number}")
+    shortfall = remaining - line.amount
+    if shortfall == 0:
+        ledger.settled_by[inv.id] = line.id
+        ledger.paid[inv.id] = inv.amount
+        earlier = inv.amount - remaining
+        suffix = f" (completes it: {earlier} was paid before)" if earlier else ""
+        return Decision(line.id, Outcome.MATCHED, (inv.id,), f"{rule}; amount equals the open {remaining} {inv.currency}{suffix}", needs_review=not vendor_in_table)
+    if shortfall <= min(remaining * fee_pct, FEE_TOLERANCE_CAP[inv.currency]):
+        ledger.settled_by[inv.id] = line.id
+        ledger.paid[inv.id] = inv.amount
+        return Decision(
+            line.id, Outcome.FEE_NETTED, (inv.id,),
+            f"{rule}; {shortfall} {inv.currency} short of {remaining}, within the fee and rounding tolerance",
+            needs_review=True, residual=shortfall,
+        )  # fmt: skip
+    ledger.paid[inv.id] = ledger.paid.get(inv.id, Decimal(0)) + line.amount
+    return Decision(
+        line.id, Outcome.PARTIAL, (inv.id,),
+        f"{rule}; {line.amount} of the open {remaining} {inv.currency}, {shortfall} still owed",
+        needs_review=True, residual=shortfall,
+    )  # fmt: skip
