@@ -1,6 +1,6 @@
 # Documentation
 
-The repository's [README](../README.md) is the front page: what it is, how to run it, the HTTP API, deploying. This folder holds the design and reference documents behind it.
+The repository's [README](../README.md) is the front page: what this project is, how to run it and what is built. [FINANCE_CLOSE.md](FINANCE_CLOSE.md) is this project's own design note (the matching rules, what is built, what is not) and [ORIGIN.md](ORIGIN.md) says where the repository comes from; everything else here was written for the runtime it inherited. This folder holds the design and reference documents behind it.
 
 ## Start here
 
