@@ -488,7 +488,7 @@ export interface paths {
         /**
          * Runtime
          * @description The agents (domains) this runtime serves with their tools and tiers, what it supports, and what it does not. A client switches features on
-         *     from this and hardcodes none of it.
+         *     from this and hardcodes none of it. Only the agents the caller may open: a customer's list holds the customer-facing ones (pattern 172).
          */
         get: operations["runtime_v1_runtime_get"];
         put?: never;
@@ -812,6 +812,11 @@ export interface components {
             files: string[];
             /** Topic */
             topic?: string | null;
+            /**
+             * Domains
+             * @description Comma-separated domains that may read these documents (pattern 171), e.g. `support,support-public`. Left out, a document is untagged: every staff domain reads it and a customer-facing one never does.
+             */
+            domains?: string | null;
         };
         /**
          * BudgetStatus
@@ -1722,6 +1727,12 @@ export interface components {
             description: string;
             /** Icon */
             icon?: string | null;
+            /**
+             * Audience
+             * @description Who the agent is built for: the team (`staff`) or a customer (`public`).
+             * @enum {string}
+             */
+            audience: "staff" | "public";
             /** Tools */
             tools: components["schemas"]["RuntimeTool"][];
         };
@@ -3165,7 +3176,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectorView"];
                 };
             };
-            /** @description The caller may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
+            /** @description The caller is not staff (`STAFF_ROLES`), or may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3226,7 +3237,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectorView"];
                 };
             };
-            /** @description The caller may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
+            /** @description The caller is not staff (`STAFF_ROLES`), or may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3274,7 +3285,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The caller may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
+            /** @description The caller is not staff (`STAFF_ROLES`), or may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3326,7 +3337,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConnectorTestResult"];
                 };
             };
-            /** @description The caller may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
+            /** @description The caller is not staff (`STAFF_ROLES`), or may read connectors but not change them (`CONNECTORS_ADMINS` names who may). */
             403: {
                 headers: {
                     [name: string]: unknown;
