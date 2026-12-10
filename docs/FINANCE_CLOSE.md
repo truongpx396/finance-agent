@@ -5,7 +5,7 @@ match the bank's lines to the ERP's invoices, find a payment made twice, and giv
 domain is built around: **the model never produces or changes a number.** Numbers come from deterministic code; the model explains what the code
 returned and drafts the follow-up; every write waits for a person.
 
-## Built (this change): the matching core
+## Built: the matching core
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -19,6 +19,18 @@ returned and drafts the follow-up; every write waits for a person.
 Policy numbers, not mathematics: a shortfall of at most 1.5% of the invoice and at most a per-currency cap is read as a bank fee or FX rounding netted off
 (`FEE_TOLERANCE_PCT`, `FEE_TOLERANCE_CAP`); more is a partial payment. Both are flagged for a person. A customer will have its own numbers.
 
+## Built: the module
+
+| Piece | Where | What it does |
+|---|---|---|
+| Ledger port and store | `app/domains/finance/ports.py`, `store.py`, `postgres-init/39-finance-ledger.sql` | Vendor names, invoices, cleaned bank lines and the rejected rows, one tenant each (every statement names `tenant`, Principle I). `replace_ledger` replaces a tenant's whole ledger in one transaction, so a rerun converges. Money is `NUMERIC`, read back as `Decimal`. |
+| Use cases | `app/domains/finance/usecases.py` | `reconcile_period` decides every line up to the period's end (a payment's meaning depends on the ones before it) and reports the ones inside it; per-currency totals and invoice balances are added up here, not by the model. |
+| Four read-only tools | `app/domains/finance/tools.py` | `reconciliation_summary`, `list_exceptions`, `find_duplicate_payments`, `vendor_position`: typed, a period or a vendor in and never a query, each ending in a `Source:` line (tables, period, row counts); bank text goes inside the untrusted frame. |
+| Domain | `domain.py`, `prompt.md`, `skills/month-end-reconciliation/` | `prefetch="never"` (nothing is retrieved before the model: every fact it may state is in a tool result), no follow-up chips, a playbook that turns the four tools into a worklist. |
+| Loader | `scripts/tools/finance_load.py`, `make finance-load TENANT=ecorp` | Replaces a tenant's ledger with the seeded month. An operator tool for a development stack, not an ERP integration. |
+
+Not yet run against a live model: the tool descriptions and the prompt are checked by `make prompt-check` (cases in `scripts/checks/prompt_behaviour.yaml`), which needs one.
+
 ## What the score does and does not show
 
 The sample scores 1.00 precision and recall on every outcome. **That is a regression guard, not an accuracy claim**: the data was written by the same hand as the rules,
@@ -28,8 +40,6 @@ across several payments from different payers, currency conversion between invoi
 
 ## Not built yet (in order)
 
-1. The module `app/domains/finance/`: a port for invoices and bank lines, its Postgres store, schema and tenant scoping (Principle I).
-2. Read-only tools over `reconcile`, so the agent calls them and quotes what they return.
-3. An output check that every number in an answer appears in this turn's tool output (nothing like it exists yet: `skipped_tool` only covers a figure a skill names).
-4. A pending-actions table with an idempotency key, so an approved match posts once and a retry posts nothing (Principle IV), and a hold on a likely duplicate before the payment run.
-5. The nightly close as a system run (`specs/032`), and vendor mail (bank-detail changes) through the mailbox watcher's fraud checks (`specs/033`).
+1. An output check that every number in an answer appears in this turn's tool output (nothing like it exists yet: `skipped_tool` only covers a figure a skill names).
+2. A pending-actions table with an idempotency key, so an approved match posts once and a retry posts nothing (Principle IV), and a hold on a likely duplicate before the payment run.
+3. The nightly close as a system run (`specs/032`), and vendor mail (bank-detail changes) through the mailbox watcher's fraud checks (`specs/033`).

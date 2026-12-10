@@ -1,6 +1,7 @@
 """The fakes in `tests/fakes/` are interchangeable with the adapters: they match the Protocol, and they behave as the contract says."""
 import pytest
 
+from app.domains.finance import ports as finance_ports
 from app.ports.outbound import approval_hints as approval_hint_ports
 from app.ports.outbound import checkpointing as checkpointing_ports
 from app.ports.outbound import classification as classification_ports
@@ -29,6 +30,7 @@ from tests.fakes.cost import (
 from tests.fakes.documents import InMemoryDocumentWriter, InMemoryObjectStore
 from tests.fakes.feedback import InMemoryFeedbackStore
 from tests.fakes.hints import InMemoryHintBus
+from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.mail import InMemoryMailStore, ScriptedMailSource
 from tests.fakes.ml import ConstantScorer, NoAnswerClassifier
 from tests.fakes.notices import InMemoryNoticeStore
@@ -55,6 +57,7 @@ FAKES = [
     (mail_ports.mail_source, ScriptedMailSource),
     (mail_ports.mail_store, InMemoryMailStore),
     (notice_ports.notice_store, InMemoryNoticeStore),
+    (finance_ports.ledger_store, InMemoryLedgerStore),
 ]
 
 
