@@ -1,0 +1,35 @@
+# The close assistant: what is built, and what is not
+
+`finance-agent` adds a finance domain to the graph-agent-core runtime ([ORIGIN.md](ORIGIN.md)). The use case is the month-end close for a mid-size team:
+match the bank's lines to the ERP's invoices, find a payment made twice, and give an accountant a worklist of what is left. The rule the whole
+domain is built around: **the model never produces or changes a number.** Numbers come from deterministic code; the model explains what the code
+returned and drafts the follow-up; every write waits for a person.
+
+## Built (this change): the matching core
+
+| Piece | Where | What it does |
+|---|---|---|
+| Reading a bank row | `app/core/reconciliation.py` `clean_bank_rows` | Per-bank date and number formats written down (`SOURCE_FORMATS`); VND has no decimals; a row it cannot read is *excluded and reported* ("2 of 48 rows excluded: B-BAD1 (amount is missing)"), never repaired. |
+| One invoice, many spellings | `invoice_key`, `memo_invoice_keys` | `INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice; a memo the bank cut to `INV 00` names none. |
+| Vendor names | `VendorDirectory` | A table a person can read and correct; a name outside it counts only if it is close to exactly one vendor, and then the line is flagged for review. |
+| Matching | `reconcile` | Five outcomes (`matched`, `partial`, `fee_netted`, `duplicate`, `unmatched`), each with the sentence that justifies it. Anything it cannot settle is `unmatched`: a payment covering two invoices, two open invoices of one amount, an overpayment, a payer other than the invoice's vendor. |
+| Same bill entered twice | `find_duplicate_invoices` | Same vendor, number, currency and amount, however the number is written. |
+| Known answers | `scripts/tools/finance_sample.py` | A seeded month (94 usable lines, 2 unreadable) with the planted problems and the one right answer per line; `python -m scripts.tools.finance_sample` prints the data-quality report and precision and recall per outcome. |
+
+Policy numbers, not mathematics: a shortfall of at most 1.5% of the invoice and at most a per-currency cap is read as a bank fee or FX rounding netted off
+(`FEE_TOLERANCE_PCT`, `FEE_TOLERANCE_CAP`); more is a partial payment. Both are flagged for a person. A customer will have its own numbers.
+
+## What the score does and does not show
+
+The sample scores 1.00 precision and recall on every outcome. **That is a regression guard, not an accuracy claim**: the data was written by the same hand as the rules,
+so it shows the rules still do what they were written to do. It says nothing about a real bank's mess. What would: a pilot that runs beside the team's manual
+reconciliation for one close and counts where the two disagree. Also not covered: one payment for several invoices *with no numbers in the memo*, an invoice split
+across several payments from different payers, currency conversion between invoice and payment, and fuzzy matching of memos (only vendor names are fuzzy).
+
+## Not built yet (in order)
+
+1. The module `app/domains/finance/`: a port for invoices and bank lines, its Postgres store, schema and tenant scoping (Principle I).
+2. Read-only tools over `reconcile`, so the agent calls them and quotes what they return.
+3. An output check that every number in an answer appears in this turn's tool output (nothing like it exists yet: `skipped_tool` only covers a figure a skill names).
+4. A pending-actions table with an idempotency key, so an approved match posts once and a retry posts nothing (Principle IV), and a hold on a likely duplicate before the payment run.
+5. The nightly close as a system run (`specs/032`), and vendor mail (bank-detail changes) through the mailbox watcher's fraud checks (`specs/033`).
