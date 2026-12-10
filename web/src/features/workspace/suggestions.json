@@ -83,6 +83,12 @@
       "text": "Work the November close into a worklist for the controller (2026-11-01 to 2026-11-30).",
       "skill": "month-end-reconciliation",
       "tools": ["reconciliation_summary", "list_exceptions", "find_duplicate_payments"]
+    },
+    { "text": "Compare what we still owe Umbrella Logistics and Acme and tell me which to settle first, and why.", "route": "medium", "tools": ["vendor_position", "vendor_position"] },
+    {
+      "text": "We are about to run November's payments. Is it safe to pay every open invoice, or could we pay someone twice? (2026-11-01 to 2026-11-30)",
+      "route": "strong",
+      "tools": ["find_duplicate_payments", "reconciliation_summary"]
     }
   ]
 }
