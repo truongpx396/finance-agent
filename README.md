@@ -7,7 +7,7 @@
 <p>A multi-tenant, multi-domain LangGraph agent with human-in-the-loop approval.<br/>
 Runs on any OpenAI-compatible LLM.</p>
 
-[![CI](https://github.com/truongpx396/graph-agent-core/actions/workflows/ci.yml/badge.svg)](https://github.com/truongpx396/graph-agent-core/actions/workflows/ci.yml)
+[![CI](https://github.com/truongpx396/finance-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/truongpx396/finance-agent/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](#-quickstart)
 [![Stack](https://img.shields.io/badge/Stack-LangGraph%20%C2%B7%20LiteLLM%20%C2%B7%20Qdrant%20%C2%B7%20Postgres%20%C2%B7%20Redis%20%C2%B7%20Langfuse-1f6feb)](#-architecture)
 [![LLM](https://img.shields.io/badge/LLM-any%20OpenAI--compatible%20via%20LiteLLM-2ea44f)](#-retrieval-models-and-routing)
@@ -17,6 +17,13 @@ Runs on any OpenAI-compatible LLM.</p>
 [![Spec Kit](https://img.shields.io/badge/Spec%20Kit-26%20specs-0969da)](specs/)
 
 </div>
+
+> **Where this repository comes from.** `finance-agent` starts as a copy of [graph-agent-core](https://github.com/truongpx396/graph-agent-core) at
+> `09b64578` (2026-12-10), with its full commit history, and adds a finance domain (a close assistant: bank reconciliation, duplicate payments)
+> on the same runtime. A `(#N)` in a commit message from before this note is a pull request **of graph-agent-core**: its review and CI
+> record are at `https://github.com/truongpx396/graph-agent-core/pull/N`. Pull requests in this repository start again at #1, so a bare `#N` there
+> means this repository. Runtime fixes made upstream are pulled in with `git fetch upstream` (see `docs/ORIGIN.md`).
+
 
 **Hybrid RAG with verified citations, human-in-the-loop approval for every write, exactly-once side effects and full
 observability**, run by scalable stateless workers off a Redis Streams queue, behind a Go edge-auth front door.
