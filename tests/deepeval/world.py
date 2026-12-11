@@ -17,6 +17,7 @@ from typing import Any
 from app.agent.tools import skill_catalog
 from app.agent.tools.run_subagent import reset_subagent_graph_cache
 from app.domains.ecorp import ports as ecorp_ports
+from app.domains.finance import ports as finance_ports
 from app.domains.ops import ports as ops_ports
 from app.domains.ops.metric_checks import CHECKS
 from app.domains.sales import ports as sales_ports
@@ -32,6 +33,7 @@ from app.ports.outbound import (
     web,
 )
 from app.ports.slot import Slot
+from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.mail import InMemoryMailStore
 from tests.fakes.sessions import InMemorySessionStore
 
@@ -393,6 +395,7 @@ class World:
         self.sandbox_scripts: list[str] = []
         self.memories: list[dict[str, str]] = []
         self.effects: list[str] = []
+        self.ledger = InMemoryLedgerStore.seeded(TENANT)  # the finance agent's bank lines and invoices: the seeded month, with the answers known
 
     def ports(self) -> dict[Slot[Any], object]:
         return {
@@ -403,6 +406,7 @@ class World:
             ops_ports.incident_store: _Incidents(self),
             ops_ports.metrics_reader: _Metrics(self),
             sales_ports.lead_store: _Leads(self),
+            finance_ports.ledger_store: self.ledger,
             web.web_search: _WebSearch(self),
             web.page_renderer: _Pages(self),
             notify.team_channel: _Channel(self),

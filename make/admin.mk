@@ -8,6 +8,9 @@ ops-digest:  ## One-shot metrics digest from the ops bot to the team channel (cr
 followup-sweep:  ## One-shot sweep of due sales follow-ups, drafting nudges for a human to review (cron it)
 	python -m scripts.jobs.followup_sweep
 
+finance-load:  ## Replace a tenant's finance ledger with the seeded sample month (TENANT=ecorp); needs `make up`
+	python -m scripts.tools.finance_load --tenant $(or $(TENANT),ecorp)
+
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
 	python -m scripts.jobs.tool_call_dedup_sweep
 

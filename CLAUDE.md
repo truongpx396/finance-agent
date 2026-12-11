@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Graph Agent Core: a production-shaped, multi-tenant, multi-domain LangGraph RAG agent. LiteLLM
+finance-agent: a month-end close assistant (bank reconciliation, duplicate payments, a close worklist) built as a finance domain on the graph-agent-core runtime (`docs/ORIGIN.md`, `docs/FINANCE_CLOSE.md`; the rest of this file describes the runtime it inherited). The rule the finance domain is built around: the model never produces or changes a number, deterministic code does (`app/core/reconciliation.py`), and what it cannot place is left for a person. The runtime: a production-shaped, multi-tenant, multi-domain LangGraph RAG agent. LiteLLM
 proxy → any OpenAI-compatible LLM (Ollama in dev), Qdrant, Postgres, Redis Streams, Langfuse,
 FastAPI. Five example domains (Ecorp, support, ops, sales and the customer-facing support-public) run on one unmodified graph. Python 3.13.
 
@@ -86,6 +86,7 @@ they delete volumes or kill running processes.
   several domains share, with `SHARED_TOOL_CAPABILITIES`), `idempotency.py`, the skill and subagent catalogs
   (one shared `frontmatter.py` loader) and `run_subagent`. `cost/` is the spend meter and caps
   (`docs/COST_GOVERNANCE.md`). `AgentManifest`/`DomainPlugin` (the plugin contract) are in `app/ports/outbound/domains.py`. Outside `app/agent`, a domain imports only `app.agent.tools` and a driving adapter only `app.agent.runtime` and `app.agent.cost` (`tests/core/test_architecture_layers.py`).
+- `app/domains/finance/` and `app/core/reconciliation.py` — this project's own domain: the pure matching rules (`reconciliation.py`, standard library only, so the same decisions run in a tool, a job and a test), and the module over the tenant's ledger (`ports.py`, `store.py`, `usecases.py`, four read-only tools, `skills/month-end-reconciliation`, `postgres-init/39-finance-ledger.sql`). `scripts/tools/finance_sample.py` makes a seeded month with the right answer for every line and scores the rules on it (a regression guard, not an accuracy claim); `make finance-load TENANT=ecorp` loads it.
 - `app/domains/{ecorp,support,ops,sales}/` — each is a **module** (and `app/domains/support-public/` is the data of a fifth *domain* that lives in the support module: its `prompt.md` and `skills/`, no code; `support/public.py` and `public_tools.py` are its manifest and tools, docs/ACCESS_PATTERNS.md 171 and 172) (`docs/ARCHITECTURE.md`, "The business modules"): `prompt.md` (its system prompt, pattern 114) + `domain.py` + `tools.py` + `display.py` (how a person is told about each tool, pattern 118) + `store.py` + `ports.py` (its repository port), and
   `registry.py` looks them up by name. A module imports no other module (`app/domains/shared/` holds `policy.py`, `sandbox_session.py` and `web_search.py`, which they share), and code outside
   `app/domains/` imports only its `domain` and `usecases` (`tests/core/test_architecture_layers.py`). Ecorp is the default but has no standing in the graph: `build_graph`

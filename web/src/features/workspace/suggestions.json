@@ -73,5 +73,22 @@
     { "text": "New contact Sam (sam@example.org) says they've already bought from a competitor — record that and close them out.", "tools": ["log_lead_interaction", "mark_lead_lost"] },
     { "text": "A lead wants a 3-year deal at $50k/year with 5% annual escalation and a 10% volume discount on the total — what's the real contract value?", "route": "medium", "skill": "deal-economics", "tools": ["run_python_in_sandbox"] },
     { "text": "A lead wants us to sign their NDA before the demo. Can we sign it without a legal review?", "route": "strong" }
+  ],
+  "finance": [
+    { "text": "How does the bank reconciliation for 2026-11-01 to 2026-11-30 stand?", "tools": ["reconciliation_summary"] },
+    { "text": "Which bank lines from 2026-11-01 to 2026-11-30 could no rule place, and why?", "tools": ["list_exceptions"] },
+    { "text": "Did we pay anyone twice between 2026-11-01 and 2026-11-30?", "tools": ["find_duplicate_payments"] },
+    { "text": "What do we still owe Umbrella Logistics?", "tools": ["vendor_position"] },
+    {
+      "text": "Work the November close into a worklist for the controller (2026-11-01 to 2026-11-30).",
+      "skill": "month-end-reconciliation",
+      "tools": ["reconciliation_summary", "list_exceptions", "find_duplicate_payments"]
+    },
+    { "text": "Compare what we still owe Umbrella Logistics and Acme and tell me which to settle first, and why.", "route": "medium", "tools": ["vendor_position", "vendor_position"] },
+    {
+      "text": "We are about to run November's payments. Is it safe to pay every open invoice, or could we pay someone twice? (2026-11-01 to 2026-11-30)",
+      "route": "strong",
+      "tools": ["find_duplicate_payments", "reconciliation_summary"]
+    }
   ]
 }

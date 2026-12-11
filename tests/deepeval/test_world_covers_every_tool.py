@@ -60,6 +60,10 @@ _ARGS: dict[str, dict] = {
     "list_pending_followups": {"contact": None},
     "mark_lead_lost": {"contact": _JANE, "reason": "not interested"},
     "enrich_lead_from_website": {"contact": _JANE, "url": _URL},
+    "reconciliation_summary": {"start": "2026-11-01", "end": "2026-11-30"},
+    "list_exceptions": {"start": "2026-11-01", "end": "2026-11-30", "kind": None},
+    "find_duplicate_payments": {"start": "2026-11-01", "end": "2026-11-30"},
+    "vendor_position": {"vendor": "Umbrella Logistics"},
 }
 _PER_DOMAIN: dict[str, dict[str, dict]] = {
     "ecorp": {"use_skill": {"name": "onboarding-brief"}, "run_subagent": {"subagent_name": "researcher", "task": "t"}},
@@ -67,6 +71,7 @@ _PER_DOMAIN: dict[str, dict[str, dict]] = {
     "support-public": {"use_skill": {"name": "public-support-help"}},
     "ops": {"use_skill": {"name": "shift-handover"}, "run_subagent": {"subagent_name": "metrics-researcher", "task": "t"}},
     "sales": {"use_skill": {"name": "deal-economics"}, "run_subagent": {"subagent_name": "lead-researcher", "task": "t"}},
+    "finance": {"use_skill": {"name": "month-end-reconciliation"}},
 }
 
 

@@ -1,0 +1,257 @@
+"""Tools for the finance domain (app/domains/finance/domain.py): the close assistant's reads.
+
+Four typed tools, none of which writes and none of which takes a query: a period or a vendor in, figures out. Every number in an answer is one of these tools' output, computed
+by `app/core/reconciliation.py` over the tenant's ledger (the model adds nothing up), and every output ends with a `Source:` line naming the tables, the period and the row
+counts, so an answer can say where it came from. Text a bank or a vendor wrote (a payer's name, a memo, the reason a row was refused) goes inside the untrusted frame.
+
+There is no write tool here yet: a match is proposed, never posted, and what a person must approve is a later change (docs/FINANCE_CLOSE.md).
+"""
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Self
+
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.core.reconciliation import CURRENCY_EXPONENT, Decision, Invoice, Outcome
+from app.core.security import SecurityCtx, valid_ctx
+from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
+from app.core.tool_schema import ToolArgs
+from app.core.untrusted import frame_untrusted
+from app.domains.finance.usecases import (
+    PeriodResult,
+    amount_by_currency,
+    invoice_balances,
+    reconcile_period,
+)
+from app.domains.shared.policy import ActionAllowlistPolicy
+
+MAX_WINDOW_DAYS = 366
+MAX_LISTED = 25
+
+FINANCE_POLICY = ActionAllowlistPolicy(frozenset({"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position"}))
+
+
+def ctx_or_refuse(config: RunnableConfig | None, action: str) -> SecurityCtx | None:
+    ctx = (config or {}).get("configurable", {}).get("ctx")
+    if not valid_ctx(ctx) or not FINANCE_POLICY.permit(action, ctx):
+        return None
+    return ctx
+
+
+def money(amount: Decimal, currency: str) -> str:
+    return f"{amount:,.{CURRENCY_EXPONENT.get(currency, 2)}f} {currency}"
+
+
+def totals_text(totals: dict[str, Decimal]) -> str:
+    return "; ".join(money(amount, currency) for currency, amount in totals.items()) or "none"
+
+
+def source_line(result: PeriodResult) -> str:
+    return (
+        f"Source: fin_bank_lines ({len(result.lines)} lines up to {result.end}, {len(result.decisions)} of them in {result.start} to {result.end}), "
+        f"fin_invoices ({len(result.invoices)} rows), fin_rejected_rows ({len(result.rejected)} rows); every figure is computed by the reconciliation rules, none is estimated."
+    )
+
+
+class _PeriodFields(BaseModel):
+    start: str = Field(..., description="First day of the period, as YYYY-MM-DD.")
+    end: str = Field(..., description=f"Last day of the period (included), as YYYY-MM-DD, at most {MAX_WINDOW_DAYS} days after start.")
+
+    @field_validator("start", "end")
+    @classmethod
+    def _iso_day(cls, v: str) -> str:
+        try:
+            date.fromisoformat(v.strip())
+        except ValueError:
+            raise ValueError("must be a day written YYYY-MM-DD") from None
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _ordered_and_bounded(self) -> Self:
+        first, last = date.fromisoformat(self.start), date.fromisoformat(self.end)
+        if last < first:
+            raise ValueError("end is before start")
+        if (last - first).days > MAX_WINDOW_DAYS:
+            raise ValueError(f"the period is longer than {MAX_WINDOW_DAYS} days")
+        return self
+
+
+class PeriodArgs(_PeriodFields):
+    """A period and nothing else: every argument required, so a plain model."""
+
+
+def _days(start: str, end: str) -> tuple[date, date]:
+    return date.fromisoformat(start), date.fromisoformat(end)
+
+
+async def _reconciliation_summary_impl(start: str, end: str, ctx: SecurityCtx) -> str:
+    first, last = _days(start, end)
+    result = await reconcile_period(ctx["tenant"], first, last)
+    counts = {o: len(result.in_period(o)) for o in Outcome}
+    lines = [
+        f"Reconciliation {first} to {last}.",
+        f"Bank lines in the period: {len(result.decisions)}: " + ", ".join(f"{counts[o]} {o.value}" for o in Outcome) + ".",
+        f"A person should look at {sum(d.needs_review for d in result.decisions)} of them (everything except an exact match on a vendor name from the table).",
+        f"Amount in unmatched and duplicate lines, by currency: {totals_text(amount_by_currency(result, result.in_period(Outcome.UNMATCHED) + result.in_period(Outcome.DUPLICATE)))}.",
+        f"Invoices entered twice in the ERP: {len(result.duplicate_invoices())}.",
+        f"Rows excluded when the ledger was loaded: {len(result.rejected)} (a row that could not be read has no date, so this counts the whole ledger, not the period).",
+    ]
+    if result.rejected:
+        lines.append(frame_untrusted("\n".join(f"- {row_id} ({source}): {why}" for row_id, source, why in result.rejected[:MAX_LISTED])))
+    lines.append(source_line(result))
+    return "\n".join(lines)
+
+
+@tool(args_schema=PeriodArgs)
+async def reconciliation_summary(start: str, end: str, config: RunnableConfig) -> str:
+    """The counts for a period: how many bank lines matched an invoice, were part-payments, had a fee netted off, were paid twice or could not be placed, the amount in
+    the last two, the rows the loader could not read and the invoices entered twice. Start here for any question about how the close or a period stands."""
+    ctx = ctx_or_refuse(config, "reconciliation_summary")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await arun_with_timeout(_reconciliation_summary_impl, start, end, ctx)
+
+
+class ExceptionKind(StrEnum):
+    REVIEW = "review"  # everything a person should look at
+    UNMATCHED = "unmatched"
+    DUPLICATE = "duplicate"
+    PARTIAL = "partial"
+    FEE_NETTED = "fee_netted"
+
+
+class ListExceptionsArgs(_PeriodFields, ToolArgs):
+    kind: ExceptionKind | None = Field(
+        ...,
+        description="`review` for every line a person should look at, or one outcome: unmatched, duplicate, partial, fee_netted. Pass null for `review`.",
+    )
+
+
+def _invoice_names(result: PeriodResult, d: Decision) -> str:
+    by_id = {inv.id: inv for inv in result.invoices}
+    return ", ".join(f"invoice {by_id[i].number}" for i in d.invoice_ids if i in by_id)
+
+
+async def _list_exceptions_impl(start: str, end: str, kind: ExceptionKind, ctx: SecurityCtx) -> str:
+    first, last = _days(start, end)
+    result = await reconcile_period(ctx["tenant"], first, last)
+    if kind is ExceptionKind.REVIEW:
+        chosen = [d for d in result.decisions if d.needs_review]
+    else:
+        chosen = result.in_period(Outcome(kind.value))
+    head = f"{len(chosen)} line(s) of kind {kind.value} between {first} and {last}."
+    if not chosen:
+        return f"{head}\n{source_line(result)}"
+    rows = []
+    for d in chosen[:MAX_LISTED]:
+        line = result.lines[d.line_id]
+        invoices = _invoice_names(result, d)
+        rows.append(
+            f"- {line.id} | {line.posted} | {money(line.amount, line.currency)} | from {line.counterparty} | memo {line.memo!r} | {d.outcome.value}"
+            f"{' | ' + invoices if invoices else ''} | {d.reason}"
+        )
+    more = f"\n{len(chosen) - MAX_LISTED} more are not shown: narrow the period or pick one kind." if len(chosen) > MAX_LISTED else ""
+    return f"{head}\n{frame_untrusted(chr(10).join(rows))}{more}\n{source_line(result)}"
+
+
+@tool(args_schema=ListExceptionsArgs)
+async def list_exceptions(start: str, end: str, config: RunnableConfig, kind: ExceptionKind | None = None) -> str:
+    """The bank lines a person should look at in a period, each with its date, amount, payer, memo, what the rules decided and the sentence that says why. Use
+    `kind` to narrow to unmatched, duplicate, partial or fee_netted lines. At most 25 are listed; the count says how many there are."""
+    ctx = ctx_or_refuse(config, "list_exceptions")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await arun_with_timeout(_list_exceptions_impl, start, end, kind or ExceptionKind.REVIEW, ctx)
+
+
+async def _find_duplicate_payments_impl(start: str, end: str, ctx: SecurityCtx) -> str:
+    first, last = _days(start, end)
+    result = await reconcile_period(ctx["tenant"], first, last)
+    duplicates = result.in_period(Outcome.DUPLICATE)
+    settled_by = {
+        invoice_id: d.line_id for d in result.all_decisions if d.outcome in (Outcome.MATCHED, Outcome.FEE_NETTED, Outcome.PARTIAL) for invoice_id in d.invoice_ids
+    }
+    rows = []
+    for d in duplicates[:MAX_LISTED]:
+        line = result.lines[d.line_id]
+        first_line = result.lines.get(settled_by.get(d.invoice_ids[0], ""))
+        rows.append(
+            f"- {line.id} | {line.posted} | {money(line.amount, line.currency)} | from {line.counterparty} | memo {line.memo!r} | pays {_invoice_names(result, d)}"
+            + (f", already paid by {first_line.id} on {first_line.posted}" if first_line else "")
+        )
+    twins = result.duplicate_invoices()
+    twin_rows = [f"- {', '.join(f'{i.number} ({i.id})' for i in group)}: {group[0].vendor}, {money(group[0].amount, group[0].currency)}" for group in twins[:MAX_LISTED]]
+    out = [
+        f"Paid twice between {first} and {last}: {len(duplicates)} payment(s), {totals_text(amount_by_currency(result, duplicates))} that may be recoverable.",
+    ]
+    if rows:
+        out.append(frame_untrusted("\n".join(rows)))
+    out.append(f"Invoices entered twice in the ERP (whole ledger, not only the period): {len(twins)}.")
+    if twin_rows:
+        out.append("\n".join(twin_rows))
+    out.append(source_line(result))
+    return "\n".join(out)
+
+
+@tool(args_schema=PeriodArgs)
+async def find_duplicate_payments(start: str, end: str, config: RunnableConfig) -> str:
+    """Payments made a second time for an invoice that was already paid in a period, each with the first payment, and the total that may be recoverable per currency;
+    also the invoices entered twice in the ERP. Use for "did we pay anyone twice?"."""
+    ctx = ctx_or_refuse(config, "find_duplicate_payments")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await arun_with_timeout(_find_duplicate_payments_impl, start, end, ctx)
+
+
+class VendorPositionArgs(BaseModel):
+    vendor: str = Field(..., description="The vendor's name as written on an invoice or a bank statement.")
+
+    @field_validator("vendor")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be empty")
+        return v.strip()
+
+
+def _vendor_rows(invoices: list[Invoice], balances: dict[str, tuple[str, Decimal]]) -> list[str]:
+    return [
+        f"- {inv.number} ({inv.id}): {money(inv.amount, inv.currency)}, {balances[inv.id][0]}"
+        + (f", {money(balances[inv.id][1], inv.currency)} still owed" if balances[inv.id][0] != "settled" else "")
+        for inv in invoices
+    ]
+
+
+async def _vendor_position_impl(vendor: str, ctx: SecurityCtx) -> str:
+    today = datetime.now(UTC).date()
+    result = await reconcile_period(ctx["tenant"], today, today)
+    resolved = result.vendors.resolve(vendor)
+    if resolved is None:
+        return f"No vendor in the ledger matches {vendor!r}. {source_line(result)}"
+    vendor_id = resolved[0]
+    mine = [inv for inv in result.invoices if inv.vendor == vendor_id]
+    balances = invoice_balances(result)
+    owed: dict[str, Decimal] = {}
+    for inv in mine:
+        if balances[inv.id][0] != "settled":
+            owed[inv.currency] = owed.get(inv.currency, Decimal(0)) + balances[inv.id][1]
+    head = f"Vendor {vendor_id} (matched from {vendor!r} by {resolved[1]}): {len(mine)} invoice(s); still owed by currency: {totals_text(dict(sorted(owed.items())))}."
+    return "\n".join([head, "\n".join(_vendor_rows(mine, balances)), source_line(result)])
+
+
+@tool(args_schema=VendorPositionArgs)
+async def vendor_position(vendor: str, config: RunnableConfig) -> str:
+    """One vendor's invoices and where each stands today (settled, part-paid, open), and what is still owed per currency. The vendor is found by name, with the
+    spellings the vendor table lists; a name that matches no vendor is said so."""
+    ctx = ctx_or_refuse(config, "vendor_position")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await arun_with_timeout(_vendor_position_impl, vendor, ctx)
+
+
+TOOLS = [reconciliation_summary, list_exceptions, find_duplicate_payments, vendor_position]
+
+TOOL_CAPABILITIES = {t.name: "read_only" for t in TOOLS}
