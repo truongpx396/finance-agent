@@ -82,6 +82,7 @@
     { "text": "Which matches and holds are waiting to be carried out?", "tools": ["list_pending_actions"] },
     { "text": "Record the match of bank line A0018 to invoice ERP-20 for the books.", "tools": ["post_match"] },
     { "text": "Invoice ERP-115 looks like a second copy of ERP-114. Hold its payment.", "tools": ["hold_payment"] },
+    { "text": "Release the hold on ERP-115: the vendor confirmed by phone that it is a different invoice.", "tools": ["release_hold"] },
     {
       "text": "Work the November close into a worklist for the controller (2026-11-01 to 2026-11-30).",
       "skill": "month-end-reconciliation",

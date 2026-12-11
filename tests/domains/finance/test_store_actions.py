@@ -1,6 +1,7 @@
 """`record_action` and `open_actions` (app/domains/finance/store.py): the tenant is in every statement, a refused insert reads the existing row back, and nothing is interpolated.
 Statement shape only (no live Postgres): it proves the SQL text and parameters, not the table's UNIQUE constraints (tests/integration holds those with a real database)."""
 from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -73,7 +74,7 @@ async def test_a_refusal_with_no_row_to_read_back_is_an_error_not_a_made_up_id(m
 
 
 async def test_the_open_list_is_scoped_to_the_tenant_and_to_open_rows_and_returns_decimals(monkeypatch):
-    conn = _Connection([(1, "hold_payment", "ERP-115", None, "likely_duplicate", "1180.00", "USD", "controller")])
+    conn = _Connection([(1, "hold_payment", "ERP-115", None, "likely_duplicate", "1180.00", "USD", "controller", None, None)])
     _bind(monkeypatch, conn)
 
     [action] = await store.open_actions("ecorp", "hold_payment")
@@ -81,3 +82,57 @@ async def test_the_open_list_is_scoped_to_the_tenant_and_to_open_rows_and_return
     sql, params = conn.statements[0]
     assert "tenant = %s" in sql and "status = 'open'" in sql and params[0] == "ecorp" and params[1:] == ["hold_payment", "hold_payment"]
     assert action.amount == Decimal("1180.00") and isinstance(action.amount, Decimal) and action.bank_line_id is None
+
+
+async def test_the_evidence_goes_into_the_insert_as_the_last_parameter(monkeypatch):
+    conn = _Connection([(7,)])
+    _bind(monkeypatch, conn)
+
+    await store.record_action(*ARGS, evidence="mail:VB-1")
+
+    [(sql, params)] = conn.statements
+    assert "evidence) VALUES" in sql and params[-1] == "mail:VB-1" and params[0] == "ecorp"
+
+
+async def test_a_release_changes_only_an_open_hold_of_this_tenant_and_frees_its_key(monkeypatch):
+    conn = _Connection([(5,), (2,)])
+    _bind(monkeypatch, conn)
+
+    assert await store.release_holds("ecorp", "ERP-115", "approver", "different invoice") == [2, 5]
+
+    [(sql, params)] = conn.statements
+    assert "SET status = 'released'" in sql and "tenant = %s" in sql and "kind = 'hold_payment'" in sql and "status = 'open'" in sql
+    assert "idempotency_key = idempotency_key || '#released-' || id::text" in sql and "RETURNING id" in sql
+    assert params == ["approver", "different invoice", "ecorp", "ERP-115"], "nothing is interpolated, and the tenant is a parameter"
+
+
+async def test_the_daily_count_is_one_persons_holds_in_one_tenant_since_a_time(monkeypatch):
+    conn = _Connection([(3,)])
+    _bind(monkeypatch, conn)
+    since = datetime(2026, 12, 11, tzinfo=UTC)
+
+    assert await store.holds_proposed_since("ecorp", "controller", since) == 3
+
+    [(sql, params)] = conn.statements
+    assert "tenant = %s" in sql and "kind = 'hold_payment'" in sql and "proposed_by = %s" in sql and "created_at >= %s" in sql
+    assert params == ["ecorp", "controller", since] and "status" not in sql, "a released hold still counts"
+
+
+async def test_completing_changes_only_open_matches_of_this_tenant_and_passes_the_ids_as_a_list(monkeypatch):
+    conn = _Connection([(4,), (1,)])
+    _bind(monkeypatch, conn)
+
+    assert await store.complete_actions("ecorp", (1, 4), "finance", "QBO-7") == [1, 4]
+
+    [(sql, params)] = conn.statements
+    assert "SET status = 'done'" in sql and "kind = 'post_match'" in sql and "status = 'open'" in sql and "tenant = %s" in sql and "id = ANY(%s)" in sql
+    assert params == ["finance", "QBO-7", "ecorp", [1, 4]]
+
+
+async def test_the_span_is_asked_for_one_tenant_and_an_empty_ledger_is_none(monkeypatch):
+    conn = _Connection([(date(2026, 11, 11), date(2026, 11, 30))], [(None, None)])
+    _bind(monkeypatch, conn)
+
+    assert await store.bank_line_span("ecorp") == (date(2026, 11, 11), date(2026, 11, 30))
+    assert await store.bank_line_span("empty") is None
+    assert conn.statements[0][1] == ["ecorp"] and "tenant = %s" in conn.statements[0][0]

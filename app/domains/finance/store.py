@@ -2,7 +2,7 @@
 app/domains/sales/store.py. `async with get_connection()` is one transaction, so an import or a replacement either lands whole or leaves the old ledger."""
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -39,6 +39,13 @@ async def bank_lines(tenant: str, until: date) -> list[BankLine]:
     async with get_connection() as conn:
         cur = await conn.execute(sql, [tenant, until])
         return [BankLine(id, posted, Decimal(amount), currency, memo, counterparty, Direction(direction), account) for id, posted, amount, currency, memo, counterparty, direction, account in await cur.fetchall()]
+
+
+async def bank_line_span(tenant: str) -> tuple[date, date] | None:
+    async with get_connection() as conn:
+        cur = await conn.execute("SELECT min(posted), max(posted) FROM fin_bank_lines WHERE tenant = %s", [tenant])
+        row = await cur.fetchone()
+    return (row[0], row[1]) if row and row[0] is not None else None
 
 
 async def rejected_rows(tenant: str) -> list[tuple[str, str, str]]:
@@ -258,15 +265,16 @@ async def record_action(
     currency: str,
     idempotency_key: str,
     tool_call_id: str,
+    evidence: str | None = None,
 ) -> tuple[int, bool]:
     """One pending action, exactly once at the row. Two keys can refuse the insert: `tool_call_id` (this very call, replayed) and `(tenant, idempotency_key)` (the same decision
     proposed again under a new call id, which `idempotent()` cannot see). Either way nothing is inserted and the row already there is read back."""
     insert = (
-        "INSERT INTO fin_pending_actions (tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id"
+        "INSERT INTO fin_pending_actions (tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key, evidence) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id"
     )
     async with get_connection() as conn:
-        cur = await conn.execute(insert, [tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key])
+        cur = await conn.execute(insert, [tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key, evidence])
         row = await cur.fetchone()
         if row is not None:
             return int(row[0]), True
@@ -281,9 +289,40 @@ async def record_action(
 
 async def open_actions(tenant: str, kind: str | None = None) -> list[PendingAction]:
     sql = (
-        "SELECT id, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by FROM fin_pending_actions "
+        "SELECT id, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, created_at, evidence FROM fin_pending_actions "
         "WHERE tenant = %s AND status = 'open' AND (%s::text IS NULL OR kind = %s) ORDER BY id"
     )
     async with get_connection() as conn:
         cur = await conn.execute(sql, [tenant, kind, kind])
-        return [PendingAction(id, k, inv, line, reason, Decimal(amount), ccy, by) for id, k, inv, line, reason, amount, ccy, by in await cur.fetchall()]
+        return [PendingAction(id, k, inv, line, reason, Decimal(amount), ccy, by, at, ev) for id, k, inv, line, reason, amount, ccy, by, at, ev in await cur.fetchall()]
+
+
+async def release_holds(tenant: str, invoice_id: str, released_by: str, reason: str) -> list[int]:
+    """Lifts the open holds on one invoice. Naturally idempotent: only a row still `open` changes, and it changes once, so a repeat finds nothing. The released row's idempotency key
+    gets the row id appended, so the unique key is free for the next hold on the same invoice."""
+    sql = (
+        "UPDATE fin_pending_actions SET status = 'released', released_by = %s, released_at = now(), release_reason = %s, idempotency_key = idempotency_key || '#released-' || id::text "
+        "WHERE tenant = %s AND invoice_id = %s AND kind = 'hold_payment' AND status = 'open' RETURNING id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [released_by, reason, tenant, invoice_id])
+        return sorted(int(row[0]) for row in await cur.fetchall())
+
+
+async def holds_proposed_since(tenant: str, principal: str, since: datetime) -> int:
+    sql = "SELECT count(*) FROM fin_pending_actions WHERE tenant = %s AND kind = 'hold_payment' AND proposed_by = %s AND created_at >= %s"
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, principal, since])
+        row = await cur.fetchone()
+    return int(row[0]) if row else 0
+
+
+async def complete_actions(tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
+    """Posted matches the ERP took, marked `done` with its reference. Only an open `post_match` of this tenant changes; marking twice changes nothing the second time."""
+    sql = (
+        "UPDATE fin_pending_actions SET status = 'done', completed_by = %s, completed_at = now(), completed_ref = %s "
+        "WHERE tenant = %s AND kind = 'post_match' AND status = 'open' AND id = ANY(%s) RETURNING id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [completed_by, ref, tenant, list(ids)])
+        return sorted(int(row[0]) for row in await cur.fetchall())

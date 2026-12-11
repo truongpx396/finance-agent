@@ -3,19 +3,24 @@
 `reconcile_period` is the one place the ledger and the pure rules (`app/core/reconciliation.py`) meet: it reads the tenant's ledger through the port and decides every
 line up to the period's end, because a payment's meaning depends on the ones before it, and reports the ones inside the period. It writes nothing.
 
-`post_match` and `hold_payment` are the only writes, and they record, they do not execute: each re-derives the claim from the same rules before it writes (the model names an
-invoice and a line; what the rules did with them, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
+`post_match`, `hold_payment` and `release_hold` are the agent's writes, and they record, they do not execute: each re-derives the claim from the same rules before it writes (the model
+names an invoice and a line; what the rules did with them, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
 key is built here from the kind, the invoice and the line, so the same decision lands once however many times it is proposed (Principle IV).
+
+`resolve_period` is how a choice leaves the model: the period a figure is given for is the one the person named, checked against what the ledger holds, or else the tenant's open close
+period, worked out here from the signed-off months. The model never picks a year. The two exports (`holds_csv`, `journal_csv`) are what the payment run and the ERP read; `complete_matches`
+is a person telling the app the ERP took a journal.
 """
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
 
+from app.core.config import settings
 from app.core.reconciliation import (
     BankLine,
     Decision,
@@ -29,18 +34,24 @@ from app.core.reconciliation import (
 from app.core.statements import (
     PeriodState,
     Statement,
+    month_bounds,
     months_between,
+    oldest_open_month,
     period_of,
     statement_refusal,
 )
+from app.core.system_runs import valid_ref
+from app.domains.finance.export import HoldRow, JournalRow, holds_csv, journal_csv
 from app.domains.finance.ports import (
     ImportResult,
     PendingAction,
     PeriodStateError,
+    PeriodUnresolvedError,
     StatementRefusedError,
     action_store,
     ledger_store,
 )
+from app.ports.outbound import mail
 
 
 @dataclass(frozen=True)
@@ -147,6 +158,40 @@ async def month_states(tenant: str, first: date, last: date) -> list[tuple[str, 
     return [(month, stored.get(month, PeriodState.OPEN.value)) for month in months_between(first, last)]
 
 
+@dataclass(frozen=True)
+class ResolvedPeriod:
+    start: date
+    end: date
+    how: str  # in words, and shown with every figure: a person sees which period the answer is about and why
+
+    def line(self) -> str:
+        return f"Period: {self.start} to {self.end} ({self.how})."
+
+
+async def resolve_period(tenant: str, start: date | None, end: date | None) -> ResolvedPeriod:
+    """The period a figure is given for, decided here and not by the model. Named in the request: used as given, but only when the ledger has bank lines inside it (a period outside every line
+    would answer zero with a straight face, which is how a model that guessed the year goes unnoticed). Not named: the tenant's open close period, the oldest month with bank lines that
+    nobody has signed off. Raises `PeriodUnresolvedError` with what a person can act on."""
+    store = ledger_store.get()
+    span = await store.bank_line_span(tenant)
+    if span is None:
+        raise PeriodUnresolvedError("The ledger holds no bank lines for this tenant yet, so there is no period to report on.")
+    if (start is None) != (end is None):
+        raise PeriodUnresolvedError("Give both the first and the last day of the period, or neither: with neither, the tenant's open close period is used.")
+    if start is not None and end is not None:
+        if end < span[0] or start > span[1]:
+            raise PeriodUnresolvedError(
+                f"The ledger holds bank lines from {span[0]} to {span[1]}; nothing is dated between {start} and {end}, so a figure for it would be zero by construction. "
+                "Name a period inside that range, or none to use the open close period."
+            )
+        return ResolvedPeriod(start, end, "the days given in the request; the ledger has bank lines inside them")
+    month = oldest_open_month(span[0], span[1], await store.period_states(tenant))
+    if month is None:
+        raise PeriodUnresolvedError(f"Every month with bank lines, {period_of(span[0])} to {period_of(span[1])}, is signed off, so there is no open close period: name the month you want.")
+    first, last = month_bounds(month)
+    return ResolvedPeriod(first, last, f"the tenant's open close period, {month}: the oldest month with bank lines that nobody has signed off")
+
+
 async def load_ledger(
     tenant: str,
     vendors: Mapping[str, Sequence[str]],
@@ -187,11 +232,19 @@ def _refused(why: str) -> ActionOutcome:
 
 
 async def _record(
-    tenant: str, principal: str, kind: ActionKind, invoice: Invoice, bank_line_id: str | None, reason: str, amount: Decimal, tool_call_id: str
+    tenant: str,
+    principal: str,
+    kind: ActionKind,
+    invoice: Invoice,
+    bank_line_id: str | None,
+    reason: str,
+    amount: Decimal,
+    tool_call_id: str,
+    evidence: str | None = None,
 ) -> ActionOutcome:
     key = idempotency_key(kind.value, invoice.id, bank_line_id)
     action_id, created = await action_store.get().record_action(
-        tenant, principal, kind.value, invoice.id, bank_line_id, reason, amount, invoice.currency, key, tool_call_id
+        tenant, principal, kind.value, invoice.id, bank_line_id, reason, amount, invoice.currency, key, tool_call_id, evidence
     )
     return ActionOutcome("recorded" if created else "already_recorded", action_id=action_id, invoice=invoice, amount=amount)
 
@@ -217,9 +270,41 @@ async def post_match(tenant: str, principal: str, invoice_id: str, bank_line_id:
     return await _record(tenant, principal, ActionKind.POST_MATCH, invoice, bank_line_id, decision.outcome.value, invoice.amount, tool_call_id)
 
 
-async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str, tool_call_id: str) -> ActionOutcome:
+async def _bank_change_evidence(tenant: str, mail_id: str | None) -> tuple[str | None, str | None]:
+    """`(evidence, refusal)`. A claim that a vendor changed its bank details is not something the rules can re-derive, so it is backed by the vendor's email in the team mailbox: it must
+    exist for this tenant and be filed as vendor billing. The model supplies a reference, never a reason it has made up."""
+    ref = (mail_id or "").strip()
+    if not ref or not valid_ref(ref):
+        return None, (
+            "A hold for changed bank details needs the vendor's email, by the reference the mail run gave (mail_id): nothing else shows the vendor asked. "
+            "Without one, hold the invoice in the ERP, or have the email filed in the team mailbox first."
+        )
+    item = await mail.mail_store.get().item(tenant, ref)
+    if item is None:
+        return None, f"There is no mail item {ref} in this tenant's mailbox."
+    if item.category != "vendor_billing":
+        return None, f"Mail item {ref} is filed as {item.category or 'uncategorised'}, not vendor billing, so it does not show a vendor asking to be paid elsewhere."
+    return f"mail:{ref}", None
+
+
+async def _over_hold_cap(tenant: str, principal: str, invoice_id: str) -> str | None:
+    """A refusal when this person has proposed `finance_max_holds_per_day` holds in the last 24 hours. A hold already open on this invoice is not new, so a replay is never refused by it."""
+    if any(a.invoice_id == invoice_id for a in await open_actions(tenant, ActionKind.HOLD_PAYMENT.value)):
+        return None
+    limit = settings.finance_max_holds_per_day
+    count = await action_store.get().holds_proposed_since(tenant, principal, datetime.now(UTC) - timedelta(hours=24))
+    if count < limit:
+        return None
+    return (
+        f"{count} holds were proposed in the last 24 hours and the limit is {limit}: each one stops a vendor being paid, so a person should look at them before more are added. "
+        "Review the open holds with list_pending_actions, or raise FINANCE_MAX_HOLDS_PER_DAY."
+    )
+
+
+async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str, tool_call_id: str, mail_id: str | None = None) -> ActionOutcome:
     """Records that an invoice must not be paid yet. A hold only blocks. `likely_duplicate` needs the rules to see the invoice as a later copy of another; the lowest-numbered
-    entry of a group is the original and is never held for that reason."""
+    entry of a group is the original and is never held for that reason. `bank_details_changed` needs the vendor's email (`mail_id`), kept as the hold's evidence. A person who proposes
+    more than `finance_max_holds_per_day` in a day is refused: a runaway model, or one that was fed a hostile message, would otherwise stop every vendor's payment."""
     if reason not in HOLD_REASONS:
         return _refused(f"A hold's reason is one of {', '.join(HOLD_REASONS)}.")
     today = datetime.now(UTC).date()
@@ -238,9 +323,95 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
             return _refused(f"The rules do not see invoice {invoice_id} as a copy of another invoice.")
         if group[0].id == invoice_id:
             return _refused(f"Invoice {invoice_id} is the original of its group; hold the later copies: {', '.join(i.id for i in group[1:])}.")
-    return await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, None, reason, owed, tool_call_id)
+    evidence = None
+    if reason == "bank_details_changed":
+        evidence, why = await _bank_change_evidence(tenant, mail_id)
+        if why is not None:
+            return _refused(why)
+    capped = await _over_hold_cap(tenant, principal, invoice_id)
+    if capped is not None:
+        return _refused(capped)
+    return await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, None, reason, owed, tool_call_id, evidence)
+
+
+RELEASE_REASON_MAX = 300
+
+
+@dataclass(frozen=True)
+class ReleaseOutcome:
+    status: Literal["released", "refused"]
+    why: str = ""
+    action_ids: tuple[int, ...] = ()
+    invoice_id: str = ""
+    amount: Decimal | None = None
+    currency: str = ""
+
+
+async def release_hold(tenant: str, principal: str, invoice_id: str, why: str) -> ReleaseOutcome:
+    """Lifts the hold on an invoice, so the next payment run can pay it. The model supplies the invoice and a sentence; that there is an open hold, and what it covered, are read from the
+    store. Releasing pays nothing and is not a rule's to decide, so the person who approves the call is the check (Principle II); the sentence is kept with who released it, and the hold's
+    idempotency key is freed so a later reason can hold the invoice again."""
+    note = " ".join(why.split())
+    if not note:
+        return ReleaseOutcome("refused", why="A release says why: the sentence is kept with the hold, so the next person knows what changed.")
+    if len(note) > RELEASE_REASON_MAX:
+        return ReleaseOutcome("refused", why=f"The reason is {len(note)} characters; keep it to {RELEASE_REASON_MAX}.")
+    holds = [a for a in await open_actions(tenant, ActionKind.HOLD_PAYMENT.value) if a.invoice_id == invoice_id]
+    if not holds:
+        return ReleaseOutcome("refused", why=f"There is no open hold on invoice {invoice_id}; list_pending_actions shows the holds that are open.")
+    ids = await action_store.get().release_holds(tenant, invoice_id, principal, note)
+    if not ids:
+        return ReleaseOutcome("refused", why=f"The hold on invoice {invoice_id} was released by someone else a moment ago.")
+    return ReleaseOutcome("released", action_ids=tuple(ids), invoice_id=invoice_id, amount=holds[0].amount, currency=holds[0].currency)
 
 
 async def open_actions(tenant: str, kind: str | None = None) -> list[PendingAction]:
     """The open ones, oldest first; `kind` narrows to one kind."""
     return await action_store.get().open_actions(tenant, kind)
+
+
+async def held_invoice_ids(tenant: str) -> frozenset[str]:
+    """The invoices the payment run must skip: one id per open hold. The in-process read; `holds_csv` is the same set as a file for a run that is another system."""
+    return frozenset(a.invoice_id for a in await open_actions(tenant, ActionKind.HOLD_PAYMENT.value))
+
+
+async def holds_export(tenant: str) -> str:
+    """The open holds as a CSV file for the payment run (`export.HOLDS_HEADER`), oldest first. It reads what a person approved and changes nothing."""
+    by_id = {inv.id: inv for inv in await ledger_store.get().invoices(tenant)}
+    rows = []
+    for a in await open_actions(tenant, ActionKind.HOLD_PAYMENT.value):
+        inv = by_id.get(a.invoice_id)
+        rows.append(HoldRow(a.id, a.invoice_id, inv.number if inv else "", inv.vendor if inv else "", a.amount, a.currency, a.reason, a.evidence, a.proposed_by, a.created_at))
+    return holds_csv(rows)
+
+
+async def journal_export(tenant: str) -> tuple[str, list[tuple[int, str]]]:
+    """`(csv, withheld)`: the recorded matches an ERP can import as one journal, and the ones left out with why. A match is recorded when the rules said so; the ledger can move after
+    that (a re-imported invoice, a line the rules now read differently), so each is checked against the rules again and one that no longer holds is withheld, never exported. Building
+    the file marks nothing done: `complete_matches` does that once a person has seen the ERP take it."""
+    today = datetime.now(UTC).date()
+    result = await reconcile_period(tenant, today, today)
+    invoices = {inv.id: inv for inv in result.invoices}
+    decisions = {d.line_id: d for d in result.all_decisions}
+    rows: list[JournalRow] = []
+    withheld: list[tuple[int, str]] = []
+    for a in await open_actions(tenant, ActionKind.POST_MATCH.value):
+        inv, line, decision = invoices.get(a.invoice_id), result.lines.get(a.bank_line_id or ""), decisions.get(a.bank_line_id or "")
+        if inv is None:
+            withheld.append((a.id, f"invoice {a.invoice_id} is no longer in the ledger"))
+        elif line is None or decision is None:
+            withheld.append((a.id, f"bank line {a.bank_line_id} is no longer in the ledger"))
+        elif a.invoice_id not in decision.invoice_ids or decision.outcome not in (Outcome.MATCHED, Outcome.FEE_NETTED):
+            withheld.append((a.id, f"the rules now place bank line {line.id} as {decision.outcome.value}, not as settling invoice {inv.id}"))
+        else:
+            rows.append(JournalRow(a.id, inv.id, inv.number, inv.vendor, line.id, line.posted, line.account, line.amount, inv.amount, inv.currency, decision.outcome.value, a.proposed_by, a.created_at))
+    return journal_csv(rows), withheld
+
+
+async def complete_matches(tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
+    """A person's word that the ERP took these matches: they become `done`, with the ERP's own reference for the batch and who said so. Returns the ids that changed; an id already done,
+    not a match, or another tenant's is left alone and absent from the answer."""
+    ref, completed_by = ref.strip(), completed_by.strip()
+    if not ref or not completed_by:
+        raise ValueError("completing a match records the ERP's reference and who is saying so")
+    return await action_store.get().complete_actions(tenant, list(ids), completed_by, ref)

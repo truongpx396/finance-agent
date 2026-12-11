@@ -3,9 +3,11 @@ import pytest
 
 from app.domains.finance.ports import action_store, ledger_store
 from app.domains.finance.usecases import load_ledger
+from app.ports.outbound.mail import mail_store
 from scripts.tools.finance_load import load
 from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.ledger import InMemoryLedgerStore
+from tests.fakes.mail import InMemoryMailStore
 
 CONFIG = {"configurable": {"ctx": {"tenant": "ecorp", "principal": "controller", "claims": {}}}}
 NOVEMBER = {"start": "2026-11-01", "end": "2026-11-30"}
@@ -28,4 +30,14 @@ def load_rows():
 def actions():
     fake = InMemoryActionStore()
     with action_store.overriding(fake):
+        yield fake
+
+
+@pytest.fixture
+def mailbox():
+    """The team mailbox with one message the checks filed as vendor billing (`VB-1`) and one filed as a complaint (`CO-1`): what a bank-details hold may name, and what it may not."""
+    fake = InMemoryMailStore()
+    fake.seed("ecorp", "VB-1", category="vendor_billing", sender="billing@umbrella.example")
+    fake.seed("ecorp", "CO-1", category="complaint")
+    with mail_store.overriding(fake):
         yield fake

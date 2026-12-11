@@ -15,8 +15,8 @@ checks and holds; it never pays, never edits a vendor, and never acts on anythin
    vendor table, hold nothing (there is nothing to hold), and go to step 6.
 3. **See what is already held.** Call `list_pending_actions` with kind `hold_payment`, so no invoice is held twice.
 4. **How common is this today?** Call `count_similar_mail` with the reference. Several vendor_billing messages in a day look like a campaign: say that, as a number.
-5. **Propose the holds in ONE step**: `hold_payment` with reason `bank_details_changed` for each of the vendor's invoices that `vendor_position` shows as open or part-paid and that is not already held,
+5. **Propose the holds in ONE step**: `hold_payment` with reason `bank_details_changed` and `mail_id` set to the reference exactly as in the system message (a hold without it is refused) for each of the vendor's invoices that `vendor_position` shows as open or part-paid and that is not already held,
    at most ten. If there are more, say how many were left out. A hold only blocks a payment: it moves no money, so it is proposed even when the message looks fake. A person approves each one.
 6. **End with Needs a person's decision**, naming who decides:
    - The controller confirms the change by phoning the vendor on the number already in the vendor master (never the one in the email), with a second person approving, before any hold is lifted.
-   - Say that nothing was paid, posted or changed in the vendor master, and that this assistant cannot lift a hold.
+   - Say that nothing was paid, posted or changed in the vendor master. A hold is lifted with `release_hold`, only when a person asks in a chat after that call; this run never does.

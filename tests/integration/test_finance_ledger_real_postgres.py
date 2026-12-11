@@ -4,7 +4,7 @@ The fake-cursor tests pin the statements and tests/fakes/ledger.py copies the ru
 inserted invoice from an updated one, and the open-action check that shares a transaction with the delete. Self-skips (never fails) without Docker, like every `integration` test."""
 import uuid
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 import psycopg
@@ -37,7 +37,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def ledger(monkeypatch, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "42-finance-ledger-dimensions.sql", "43-finance-statements-and-periods.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "42-finance-ledger-dimensions.sql", "43-finance-statements-and-periods.sql", "44-finance-actions-lifecycle.sql"):
         await reapply(appdata_url, script)  # the cached container may predate them; twice is safe
 
     @asynccontextmanager
@@ -334,3 +334,74 @@ async def test_a_write_waits_for_the_tenants_lock_and_another_tenant_does_not(le
 
     await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")  # the holder committed: the lock is gone
     assert await ledger.period_states(tenant) == {"2026-11": "reconciled"}
+
+
+async def _hold(ledger, tenant: str, invoice_id: str, who: str = "agent", evidence: str | None = None) -> tuple[int, bool]:
+    return await ledger.record_action(
+        tenant, who, "hold_payment", invoice_id, None, "bank_details_changed", Decimal("100.00"), "USD", f"hold_payment:{invoice_id}:-", f"call-{uuid.uuid4().hex}", evidence
+    )
+
+
+async def test_a_released_hold_leaves_the_open_list_keeps_who_and_why_and_gives_up_its_key(ledger, appdata_url):
+    tenant = _tenant()
+    first, _ = await _hold(ledger, tenant, "ERP-1", evidence="mail:VB-1")
+
+    assert await ledger.release_holds(tenant, "ERP-1", "approver", "the vendor confirmed by phone") == [first]
+    assert await ledger.release_holds(tenant, "ERP-1", "approver", "again") == [], "only an open hold changes, and it changes once"
+    assert await ledger.open_actions(tenant, "hold_payment") == []
+
+    again, created = await _hold(ledger, tenant, "ERP-1")  # the unique key was freed, so a vendor that changes its details twice can be held twice
+    assert created and again != first
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+        row = await (await conn.execute("SELECT status, released_by, release_reason, idempotency_key, evidence FROM fin_pending_actions WHERE id = %s", [first])).fetchone()
+    assert row == ("released", "approver", "the vendor confirmed by phone", f"hold_payment:ERP-1:-#released-{first}", "mail:VB-1")
+
+
+async def test_a_release_touches_only_its_own_tenants_open_holds_and_never_a_match(ledger):
+    mine, other = _tenant(), _tenant()
+    await _hold(ledger, mine, "ERP-1")
+    await _hold(ledger, other, "ERP-1")
+    match, _ = await ledger.record_action(mine, "agent", "post_match", "ERP-1", "B-1", "matched", Decimal("100.00"), "USD", "post_match:ERP-1:B-1", f"call-{uuid.uuid4().hex}")
+
+    assert len(await ledger.release_holds(mine, "ERP-1", "approver", "ok")) == 1
+
+    assert len(await ledger.open_actions(other, "hold_payment")) == 1
+    assert [a.id for a in await ledger.open_actions(mine)] == [match]
+
+
+async def test_the_daily_count_is_per_person_and_a_released_hold_still_counts(ledger):
+    tenant = _tenant()
+    await _hold(ledger, tenant, "ERP-1")
+    await _hold(ledger, tenant, "ERP-2")
+    await _hold(ledger, tenant, "ERP-3", who="someone-else")
+    await ledger.release_holds(tenant, "ERP-1", "approver", "ok")
+    day_ago = datetime.now(UTC) - timedelta(hours=24)
+
+    assert await ledger.holds_proposed_since(tenant, "agent", day_ago) == 2
+    assert await ledger.holds_proposed_since(tenant, "someone-else", day_ago) == 1
+    assert await ledger.holds_proposed_since(tenant, "agent", datetime.now(UTC) + timedelta(minutes=1)) == 0
+
+
+async def test_completing_marks_open_matches_done_once_and_never_a_hold_or_another_tenants_row(ledger, appdata_url):
+    mine, other = _tenant(), _tenant()
+    match, _ = await ledger.record_action(mine, "agent", "post_match", "ERP-1", "B-1", "matched", Decimal("100.00"), "USD", "post_match:ERP-1:B-1", f"call-{uuid.uuid4().hex}")
+    hold, _ = await _hold(ledger, mine, "ERP-2")
+    theirs, _ = await ledger.record_action(other, "agent", "post_match", "ERP-1", "B-1", "matched", Decimal("100.00"), "USD", "post_match:ERP-1:B-1", f"call-{uuid.uuid4().hex}")
+
+    assert await ledger.complete_actions(mine, [match, hold, theirs], "maya", "QBO-7") == [match]
+    assert await ledger.complete_actions(mine, [match], "maya", "QBO-8") == [], "a second ref does not overwrite the first"
+
+    assert [a.id for a in await ledger.open_actions(mine)] == [hold] and [a.id for a in await ledger.open_actions(other)] == [theirs]
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+        row = await (await conn.execute("SELECT status, completed_by, completed_ref, completed_at IS NOT NULL FROM fin_pending_actions WHERE id = %s", [match])).fetchone()
+    assert row == ("done", "maya", "QBO-7", True)
+
+
+async def test_the_span_of_a_tenants_lines_is_its_first_and_last_day_and_empty_is_none(ledger):
+    tenant = _tenant()
+    assert await ledger.bank_line_span(tenant) is None
+
+    await ledger.import_ledger(tenant, VENDORS, [], [LINE, BankLine("B-2", date(2026, 11, 20), Decimal("5.00"), "USD", "x", "x")], [])
+
+    assert await ledger.bank_line_span(tenant) == (date(2026, 11, 2), date(2026, 11, 20))
+    assert await ledger.bank_line_span(_tenant()) is None

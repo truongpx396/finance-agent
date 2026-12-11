@@ -47,11 +47,11 @@ async def test_another_tenants_agent_reads_none_of_it(ledger):
 
     out = await reconciliation_summary.ainvoke(NOVEMBER, config=other)
 
-    assert "Bank lines in the period: 0" in out
+    assert out.startswith("The ledger holds no bank lines for this tenant")  # a period over nothing says so; it does not answer zero
     assert "No vendor in the ledger" in await vendor_position.ainvoke({"vendor": "Acme Corp"}, config=other)
 
 
-@pytest.mark.parametrize(("start", "end"), [("2026-11-30", "2026-11-01"), ("2026-01-01", "2027-06-01"), ("11/01/2026", "2026-11-30"), ("", "2026-11-30")])
+@pytest.mark.parametrize(("start", "end"), [("2026-11-30", "2026-11-01"), ("2026-01-01", "2027-06-01"), ("11/01/2026", "2026-11-30")])
 async def test_a_period_that_is_backwards_too_long_or_not_a_day_is_refused(ledger, start, end):
     with pytest.raises(ValueError, match=r"end is before start|longer than|YYYY-MM-DD"):
         await reconciliation_summary.ainvoke({"start": start, "end": end}, config=CONFIG)
@@ -60,7 +60,8 @@ async def test_a_period_that_is_backwards_too_long_or_not_a_day_is_refused(ledge
 async def test_the_exceptions_say_why_and_a_person_is_asked_about_exactly_the_flagged_ones(ledger):
     out = await list_exceptions.ainvoke(NOVEMBER, config=CONFIG)
 
-    assert out.startswith("10 line(s) of kind review between 2026-11-01 and 2026-11-30.")
+    assert out.startswith("Period: 2026-11-01 to 2026-11-30 (")
+    assert "10 line(s) of kind review between 2026-11-01 and 2026-11-30." in out
     assert "the memo names 2 invoices (106, 107)" in out
     assert "was already settled by" in out
     assert "the payer is initech and it belongs to acme" in out  # a payment naming another vendor's invoice is not matched on the number alone
@@ -69,11 +70,11 @@ async def test_the_exceptions_say_why_and_a_person_is_asked_about_exactly_the_fl
 
 async def test_one_kind_can_be_asked_for_and_nothing_found_says_so(ledger):
     unmatched = await list_exceptions.ainvoke({**NOVEMBER, "kind": "unmatched"}, config=CONFIG)
-    december = await list_exceptions.ainvoke({"start": "2026-12-01", "end": "2026-12-31"}, config=CONFIG)
+    quiet_day = await list_exceptions.ainvoke({"start": "2026-11-11", "end": "2026-11-11"}, config=CONFIG)  # four lines that all matched
 
-    assert unmatched.startswith("5 line(s) of kind unmatched")
-    assert december.startswith("0 line(s) of kind review between 2026-12-01 and 2026-12-31.")
-    assert OPEN_TAG not in december
+    assert "5 line(s) of kind unmatched" in unmatched
+    assert "0 line(s) of kind review between 2026-11-11 and 2026-11-11." in quiet_day
+    assert OPEN_TAG not in quiet_day
 
 
 async def test_duplicate_payments_name_the_first_payment_and_the_amount_at_stake(ledger):

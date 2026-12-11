@@ -12,6 +12,8 @@ finance-load:  ## Load the seeded sample month into a tenant's finance ledger (T
 	python -m scripts.tools.finance_load --tenant $(or $(TENANT),ecorp) $(ARGS)
 finance-period:  ## Sign a finance month off or reopen it, or list the states: ARGS="--tenant ecorp --period 2026-11 --state reconciled --by maya"; needs `make up`
 	python -m scripts.tools.finance_period $(ARGS)
+finance-export:  ## What the payment run and the ERP read: ARGS="holds --tenant ecorp" (CSV), "journal --tenant ecorp" (CSV), or "done --tenant ecorp --ids 3,4 --ref QBO-7 --by maya"; needs `make up`
+	python -m scripts.tools.finance_export $(ARGS)
 
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
 	python -m scripts.jobs.tool_call_dedup_sweep
