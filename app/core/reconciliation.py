@@ -17,13 +17,25 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 
-# Decimal places a currency's amounts carry. A VND amount with a fraction is a bad row, not a rounding to do.
-CURRENCY_EXPONENT: Mapping[str, int] = {"USD": 2, "SGD": 2, "VND": 0}
+# Decimal places a currency's amounts carry (ISO 4217 minor units, checked against SIX's list of 2026-09-17). A VND or JPY amount with a fraction is a bad row, not a
+# rounding to do. A currency is here only if the ledger can hold it: `fin_*.amount` is NUMERIC(20, 2), so the 3-decimal ones (BHD, IQD, JOD, KWD, LYD, OMR, TND) are left out
+# rather than silently rounded; a row in any currency not listed is excluded and reported. Adding one is a line here and a line in FEE_TOLERANCE_CAP (a test holds them equal).
+CURRENCY_EXPONENT: Mapping[str, int] = {
+    "USD": 2, "EUR": 2, "GBP": 2, "CHF": 2, "CAD": 2, "AUD": 2, "NZD": 2, "SGD": 2, "HKD": 2, "CNY": 2, "INR": 2, "SEK": 2, "NOK": 2,
+    "DKK": 2, "PLN": 2, "CZK": 2, "MXN": 2, "BRL": 2, "ZAR": 2, "AED": 2, "THB": 2, "MYR": 2, "PHP": 2, "JPY": 0, "KRW": 0, "VND": 0,
+}  # fmt: skip
 
 # A payment short of its invoice by at most this share (and at most the cap below) is read as a bank fee or an FX rounding netted off, not a partial payment.
 # Bigger shortfalls are partial payments. Both are flagged for a person; the numbers are policy, not mathematics.
 FEE_TOLERANCE_PCT = Decimal("0.015")
-FEE_TOLERANCE_CAP: Mapping[str, Decimal] = {"USD": Decimal(50), "SGD": Decimal(70), "VND": Decimal(1_200_000)}
+# The cap is about 50 USD in each currency at rounded rates: a deployment sets its own.
+FEE_TOLERANCE_CAP: Mapping[str, Decimal] = {
+    code: Decimal(cap)
+    for code, cap in {
+        "USD": 50, "EUR": 45, "GBP": 40, "CHF": 45, "CAD": 70, "AUD": 75, "NZD": 85, "SGD": 70, "HKD": 400, "CNY": 350, "INR": 4_300, "SEK": 500, "NOK": 500,
+        "DKK": 330, "PLN": 200, "CZK": 1_100, "MXN": 900, "BRL": 300, "ZAR": 900, "AED": 185, "THB": 1_700, "MYR": 230, "PHP": 2_900, "JPY": 7_500, "KRW": 70_000, "VND": 1_200_000,
+    }.items()
+}  # fmt: skip
 
 # A counterparty that is not in the alias table is taken for a vendor only when it is close to exactly one of them.
 FUZZY_MIN_RATIO = 0.88
@@ -287,7 +299,7 @@ def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, fee_pct: D
         earlier = inv.amount - remaining
         suffix = f" (completes it: {earlier} was paid before)" if earlier else ""
         return Decision(line.id, Outcome.MATCHED, (inv.id,), f"{rule}; amount equals the open {remaining} {inv.currency}{suffix}", needs_review=not vendor_in_table)
-    if shortfall <= min(remaining * fee_pct, FEE_TOLERANCE_CAP[inv.currency]):
+    if shortfall <= min(remaining * fee_pct, FEE_TOLERANCE_CAP.get(inv.currency, Decimal(0))):  # no cap listed: no fee tolerance, so a partial a person looks at
         ledger.settled_by[inv.id] = line.id
         ledger.paid[inv.id] = inv.amount
         return Decision(

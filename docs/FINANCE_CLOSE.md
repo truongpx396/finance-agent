@@ -19,6 +19,8 @@ returned and drafts the follow-up; every write waits for a person.
 Policy numbers, not mathematics: a shortfall of at most 1.5% of the invoice and at most a per-currency cap is read as a bank fee or FX rounding netted off
 (`FEE_TOLERANCE_PCT`, `FEE_TOLERANCE_CAP`); more is a partial payment. Both are flagged for a person. A customer will have its own numbers.
 
+Currencies: the 26 in `CURRENCY_EXPONENT` (minor units from ISO 4217, checked against SIX's list of 2026-09-17), each with a fee cap of about 50 USD at rounded rates; a test holds the two tables equal. A row in any other currency is excluded and reported, never guessed. The seven 3-decimal currencies (BHD, IQD, JOD, KWD, LYD, OMR, TND) are left out on purpose: the ledger's `NUMERIC(20, 2)` would round the third decimal without a word. Amounts in two currencies are never added, and never converted: an invoice in one currency paid in another is `unmatched`.
+
 ## Built: the module
 
 | Piece | Where | What it does |
