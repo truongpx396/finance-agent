@@ -9,10 +9,10 @@ returned and drafts the follow-up; every write waits for a person.
 
 | Piece | Where | What it does |
 |---|---|---|
-| Reading a bank row | `app/core/reconciliation.py` `clean_bank_rows` | Per-bank date and number formats written down (`SOURCE_FORMATS`); VND has no decimals; a row it cannot read is *excluded and reported* ("2 of 48 rows excluded: B-BAD1 (amount is missing)"), never repaired. |
+| Reading a bank row | `app/core/reconciliation.py` `clean_bank_rows` | Per-bank date and number formats written down (`SOURCE_FORMATS`); optional `direction` (`in` or `out`, blank is out: a sign means debit on one bank and credit on another, so an amount at or below zero is excluded, never read as a direction) and `account` (blank is `main`); VND has no decimals; a row it cannot read is *excluded and reported* ("2 of 48 rows excluded: B-BAD1 (amount is missing)"), never repaired. |
 | One invoice, many spellings | `invoice_key`, `memo_invoice_keys` | `INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice; a memo the bank cut to `INV 00` names none. |
 | Vendor names | `VendorDirectory` | A table a person can read and correct; a name outside it counts only if it is close to exactly one vendor, and then the line is flagged for review. |
-| Matching | `reconcile` | Five outcomes (`matched`, `partial`, `fee_netted`, `duplicate`, `unmatched`), each with the sentence that justifies it. Anything it cannot settle is `unmatched`: a payment covering two invoices, two open invoices of one amount, an overpayment, a payer other than the invoice's vendor. |
+| Matching | `reconcile` | Five outcomes (`matched`, `partial`, `fee_netted`, `duplicate`, `unmatched`), each with the sentence that justifies it. Anything it cannot settle is `unmatched`: a payment covering two invoices, two open invoices of one amount, an overpayment, a payer other than the invoice's vendor, and **money in** (a vendor's refund, a customer's receipt: a line's `direction` is `in`, and it never settles an invoice). A vendor's credit note (`kind` `credit_note`, QuickBooks's VendorCredit) is never matched to a payment, never counted as owed and never the same bill entered twice; `vendor_position` lists it as a credit a person applies. A payment dated before its invoice's `issued` day is flagged even on an exact match. |
 | Same bill entered twice | `find_duplicate_invoices` | Same vendor, number, currency and amount, however the number is written. |
 | Known answers | `scripts/tools/finance_sample.py` | A seeded month (94 usable lines, 2 unreadable) with the planted problems and the one right answer per line; `python -m scripts.tools.finance_sample` prints the data-quality report and precision and recall per outcome. |
 
@@ -53,7 +53,7 @@ To run it on a development stack: add `finance` to `SYSTEM_RUN_DOMAINS` and a fi
 
 The sample scores 1.00 precision and recall on every outcome. **That is a regression guard, not an accuracy claim**: the data was written by the same hand as the rules,
 so it shows the rules still do what they were written to do. It says nothing about a real bank's mess. What would: a pilot that runs beside the team's manual
-reconciliation for one close and counts where the two disagree. Also not covered: one payment for several invoices *with no numbers in the memo*, an invoice split
+reconciliation for one close and counts where the two disagree. Also not covered: applying a credit note to an invoice or a refund to a credit (a person does, and the assistant lists both), an account argument on the tools (a line says its account when it is not `main`, but a person cannot yet ask for one account's lines), ageing and overdue (the due date is stored and shown, nothing counts days late), one payment for several invoices *with no numbers in the memo*, an invoice split
 across several payments from different payers, currency conversion between invoice and payment, and fuzzy matching of memos (only vendor names are fuzzy).
 
 ## Not built yet

@@ -9,7 +9,9 @@ from app.core.reconciliation import (
     FEE_TOLERANCE_CAP,
     SOURCE_FORMATS,
     BankLine,
+    Direction,
     Invoice,
+    InvoiceKind,
     Outcome,
     RowError,
     VendorDirectory,
@@ -20,6 +22,7 @@ from app.core.reconciliation import (
     normalize_name,
     parse_amount,
     parse_date,
+    parse_direction,
     reconcile,
 )
 
@@ -210,3 +213,50 @@ def test_a_currency_without_a_cap_is_a_partial_payment_for_a_person_not_a_crash(
     [d] = reconcile([line(1, "99.00", "INV-0001", currency="XXX")], [inv(1, currency="XXX")], VENDORS)
     assert d.outcome is Outcome.PARTIAL
     assert d.needs_review
+
+
+def test_money_in_never_settles_an_invoice_and_leaves_it_open_for_the_real_payment():
+    refund = BankLine("R1", date(2026, 11, 1), Decimal("100.00"), "USD", "INV-0001", "ACME CORP", Direction.IN)
+    refund_decision, payment = reconcile([refund, line(2, "100.00", "INV-0001", day=2)], [inv(1)], VENDORS)
+    assert refund_decision.outcome is Outcome.UNMATCHED
+    assert refund_decision.needs_review
+    assert "came in" in refund_decision.reason and "never settles an invoice" in refund_decision.reason
+    assert payment.outcome is Outcome.MATCHED, "the refund did not use up the invoice, so the real payment is not a duplicate"
+
+
+def test_a_credit_note_is_never_paid_and_is_not_the_bill_entered_twice():
+    bill, credit = inv(1, number="INV-0001"), Invoice("CN-1", "acme", "INV-0001", Decimal("100.00"), "USD", InvoiceKind.CREDIT_NOTE)
+    assert find_duplicate_invoices([bill, credit]) == []
+    [d] = reconcile([line(1, "100.00", "INV-0001")], [credit, bill], VENDORS)
+    assert (d.outcome, d.invoice_ids) == (Outcome.MATCHED, ("ERP-1",)), "the payment settles the bill, not the credit note with the same number"
+    [alone] = reconcile([line(1, "100.00", "CN-0001")], [Invoice("CN-1", "acme", "CN-0001", Decimal("100.00"), "USD", InvoiceKind.CREDIT_NOTE)], VENDORS)
+    assert alone.outcome is Outcome.UNMATCHED
+
+
+def test_a_payment_dated_before_its_invoice_was_issued_is_flagged_even_on_an_exact_match():
+    issued = Invoice("ERP-1", "acme", "INV-0001", Decimal("100.00"), "USD", issued=date(2026, 11, 10))
+    [early] = reconcile([line(1, "100.00", "INV-0001", day=2)], [issued], VENDORS)
+    assert (early.outcome, early.needs_review) == (Outcome.MATCHED, True)
+    assert "before the invoice was issued 2026-11-10" in early.reason
+    [after] = reconcile([line(1, "100.00", "INV-0001", day=12)], [issued], VENDORS)
+    assert (after.outcome, after.needs_review) == (Outcome.MATCHED, False)
+
+
+def test_a_row_may_say_which_way_money_moved_and_on_which_account_and_a_bad_direction_is_excluded():
+    base = {"date": "2026-11-02", "amount": "10.00", "currency": "USD", "memo": "x", "counterparty": "y"}
+    cleaned = clean_bank_rows(
+        "bank_a",
+        [
+            {**base, "id": "1"},
+            {**base, "id": "2", "direction": "IN", "account": " ops-usd "},
+            {**base, "id": "3", "direction": "sideways"},
+        ],
+    )
+    assert [(ln.id, ln.direction, ln.account) for ln in cleaned.lines] == [("1", Direction.OUT, "main"), ("2", Direction.IN, "ops-usd")]
+    assert cleaned.rejected == (("3", "direction 'sideways' is not in or out"),)
+
+
+def test_a_missing_direction_is_a_payment_out_and_a_sign_is_never_read_as_one():
+    assert parse_direction("") is Direction.OUT
+    with pytest.raises(RowError, match="not above zero"):
+        parse_amount("-10.00", "USD", SOURCE_FORMATS["bank_a"])

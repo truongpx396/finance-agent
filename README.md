@@ -157,7 +157,7 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 |---|---|
 | `app/core/reconciliation.py` | The matching rules: pure, standard library only |
 | `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
-| `postgres-init/39-finance-ledger.sql` | The `fin_*` tables (re-runnable; `make appdata-migrate` applies it to an existing database) |
+| `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` | The `fin_*` tables, and the direction, account, kind and dates added to them (re-runnable; `make appdata-migrate` applies them to an existing database) |
 | `scripts/tools/finance_sample.py` · `finance_load.py` | The seeded month and its score · the loader (`make finance-load`) |
 | `tests/core/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
 | `docs/FINANCE_CLOSE.md` · `docs/ORIGIN.md` | What is built and what is not · where this repository comes from |

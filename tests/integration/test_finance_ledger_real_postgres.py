@@ -9,8 +9,9 @@ from decimal import Decimal
 
 import psycopg
 import pytest
+from psycopg import errors as pg_errors
 
-from app.core.reconciliation import BankLine, Invoice
+from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
 from app.domains.finance import store
 from app.domains.finance.ports import LedgerInUseError
 from tests.containers import ensure_postgres
@@ -30,7 +31,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def ledger(monkeypatch, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "42-finance-ledger-dimensions.sql"):
         await reapply(appdata_url, script)  # the cached container may predate them; twice is safe
 
     @asynccontextmanager
@@ -152,3 +153,62 @@ async def test_one_tenants_import_touches_none_of_anothers_rows_with_the_same_id
     assert (result.lines_added, result.invoices_added) == (1, 1), "the same ids in another tenant are new rows here, not conflicts"
     await ledger.replace_ledger(mine, VENDORS, [], [], [])
     assert await ledger.invoices(other) == [INV] and await ledger.bank_lines(other, date(2026, 12, 31)) == [LINE]
+
+
+async def test_direction_account_kind_and_dates_survive_a_round_trip_through_the_columns(ledger):
+    tenant = _tenant()
+    refund = BankLine("B-9", date(2026, 11, 9), Decimal("75.00"), "EUR", "REFUND", "ACME CORP", Direction.IN, "ops-eur")
+    credit = Invoice("CN-1", "acme", "CN-0001", Decimal("300.00"), "EUR", InvoiceKind.CREDIT_NOTE, date(2026, 11, 3), date(2026, 12, 3))
+
+    await ledger.import_ledger(tenant, VENDORS, [credit], [refund], [])
+
+    assert await ledger.bank_lines(tenant, date(2026, 12, 31)) == [refund]
+    assert await ledger.invoices(tenant) == [credit]
+
+
+async def test_a_row_written_the_old_way_reads_as_a_payment_out_on_the_main_account_of_a_plain_invoice(ledger, appdata_url):
+    tenant = _tenant()
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:  # the columns this script added are not named: what a row from before it looks like
+        await conn.execute("INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty) VALUES (%s, 'old', %s, 5, 'USD', 'm', 'c')", [tenant, date(2026, 11, 1)])
+        await conn.execute("INSERT INTO fin_invoices (tenant, id, vendor, number, amount, currency) VALUES (%s, 'ERP-old', 'acme', 'INV-1', 5, 'USD')", [tenant])
+
+    [line] = await ledger.bank_lines(tenant, date(2026, 12, 31))
+    [invoice] = await ledger.invoices(tenant)
+
+    assert (line.direction, line.account) == (Direction.OUT, "main")
+    assert (invoice.kind, invoice.issued, invoice.due) == (InvoiceKind.INVOICE, None, None)
+
+
+async def test_the_database_refuses_a_direction_or_a_kind_it_does_not_know_and_a_signed_amount(ledger, appdata_url):
+    tenant = _tenant()
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+        with pytest.raises(pg_errors.CheckViolation):
+            await conn.execute("INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty, direction) VALUES (%s, 'x', %s, 5, 'USD', 'm', 'c', 'sideways')", [tenant, date(2026, 11, 1)])
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+        with pytest.raises(pg_errors.CheckViolation):
+            await conn.execute("INSERT INTO fin_invoices (tenant, id, vendor, number, amount, currency, kind) VALUES (%s, 'x', 'acme', 'n', 5, 'USD', 'refund')", [tenant])
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+        with pytest.raises(pg_errors.CheckViolation):
+            await conn.execute("INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty) VALUES (%s, 'neg', %s, -5, 'USD', 'm', 'c')", [tenant, date(2026, 11, 1)])
+
+
+async def test_a_line_id_that_arrives_again_on_another_account_is_reported_not_stored_twice(ledger):
+    tenant = _tenant()
+    main = BankLine("1", date(2026, 11, 2), Decimal("10.00"), "USD", "m", "ACME CORP")
+    await ledger.import_ledger(tenant, VENDORS, [], [main], [])
+
+    result = await ledger.import_ledger(tenant, VENDORS, [], [BankLine("1", date(2026, 11, 2), Decimal("10.00"), "USD", "m", "ACME CORP", Direction.OUT, "ops-usd")], [])
+
+    assert result.lines_conflicting == ("1",)
+    assert await ledger.bank_lines(tenant, date(2026, 12, 31)) == [main]
+
+
+async def test_a_changed_due_date_updates_the_invoice(ledger):
+    tenant = _tenant()
+    await ledger.import_ledger(tenant, VENDORS, [Invoice("ERP-1", "acme", "INV-1", Decimal("5.00"), "USD", due=date(2026, 12, 1))], [], [])
+    moved = Invoice("ERP-1", "acme", "INV-1", Decimal("5.00"), "USD", due=date(2026, 12, 15))
+
+    result = await ledger.import_ledger(tenant, VENDORS, [moved], [], [])
+
+    assert result.invoices_changed == ("ERP-1",)
+    assert await ledger.invoices(tenant) == [moved]

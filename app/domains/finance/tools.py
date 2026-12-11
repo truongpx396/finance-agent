@@ -13,7 +13,15 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.core.reconciliation import CURRENCY_EXPONENT, Decision, Invoice, Outcome
+from app.core.reconciliation import (
+    CURRENCY_EXPONENT,
+    BankLine,
+    Decision,
+    Direction,
+    Invoice,
+    InvoiceKind,
+    Outcome,
+)
 from app.core.security import SecurityCtx, valid_ctx
 from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
 from app.core.tool_schema import ToolArgs
@@ -44,6 +52,11 @@ def ctx_or_refuse(config: RunnableConfig | None, action: str) -> SecurityCtx | N
 
 def money(amount: Decimal, currency: str) -> str:
     return f"{amount:,.{CURRENCY_EXPONENT.get(currency, 2)}f} {currency}"
+
+
+def _where(line: BankLine) -> str:
+    """What is worth saying about a line only when it is not the usual one: money in, or an account other than the default."""
+    return (" | money IN" if line.direction is Direction.IN else "") + (f" | account {line.account}" if line.account != "main" else "")
 
 
 def totals_text(totals: dict[str, Decimal]) -> str:
@@ -152,7 +165,7 @@ async def _list_exceptions_impl(start: str, end: str, kind: ExceptionKind, ctx: 
         line = result.lines[d.line_id]
         invoices = _invoice_names(result, d)
         rows.append(
-            f"- {line.id} | {line.posted} | {money(line.amount, line.currency)} | from {line.counterparty} | memo {line.memo!r} | {d.outcome.value}"
+            f"- {line.id} | {line.posted} | {money(line.amount, line.currency)}{_where(line)} | from {line.counterparty} | memo {line.memo!r} | {d.outcome.value}"
             f"{' | ' + invoices if invoices else ''} | {d.reason}"
         )
     more = f"\n{len(chosen) - MAX_LISTED} more are not shown: narrow the period or pick one kind." if len(chosen) > MAX_LISTED else ""
@@ -220,11 +233,17 @@ class VendorPositionArgs(BaseModel):
 
 
 def _vendor_rows(invoices: list[Invoice], balances: dict[str, tuple[str, Decimal]]) -> list[str]:
-    return [
-        f"- {inv.number} ({inv.id}): {money(inv.amount, inv.currency)}, {balances[inv.id][0]}"
-        + (f", {money(balances[inv.id][1], inv.currency)} still owed" if balances[inv.id][0] != "settled" else "")
-        for inv in invoices
-    ]
+    rows = []
+    for inv in invoices:
+        if inv.kind is InvoiceKind.CREDIT_NOTE:
+            rows.append(f"- {inv.number} ({inv.id}): a credit note for {money(inv.amount, inv.currency)}, not applied to any invoice (a person applies it)")
+            continue
+        rows.append(
+            f"- {inv.number} ({inv.id}): {money(inv.amount, inv.currency)}, {balances[inv.id][0]}"
+            + (f", {money(balances[inv.id][1], inv.currency)} still owed" if balances[inv.id][0] != "settled" else "")
+            + (f", due {inv.due}" if inv.due is not None and balances[inv.id][0] != "settled" else "")
+        )
+    return rows
 
 
 async def _vendor_position_impl(vendor: str, ctx: SecurityCtx) -> str:
@@ -238,9 +257,11 @@ async def _vendor_position_impl(vendor: str, ctx: SecurityCtx) -> str:
     balances = invoice_balances(result)
     owed: dict[str, Decimal] = {}
     for inv in mine:
-        if balances[inv.id][0] != "settled":
+        if inv.id in balances and balances[inv.id][0] != "settled":
             owed[inv.currency] = owed.get(inv.currency, Decimal(0)) + balances[inv.id][1]
-    head = f"Vendor {vendor_id} (matched from {vendor!r} by {resolved[1]}): {len(mine)} invoice(s); still owed by currency: {totals_text(dict(sorted(owed.items())))}."
+    credits = [inv for inv in mine if inv.kind is InvoiceKind.CREDIT_NOTE]
+    credit_text = f" and {len(credits)} credit note(s)" if credits else ""
+    head = f"Vendor {vendor_id} (matched from {vendor!r} by {resolved[1]}): {len(mine) - len(credits)} invoice(s){credit_text}; still owed by currency: {totals_text(dict(sorted(owed.items())))}."
     return "\n".join([head, "\n".join(_vendor_rows(mine, balances)), source_line(result)])
 
 

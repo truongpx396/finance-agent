@@ -19,6 +19,7 @@ from app.core.reconciliation import (
     BankLine,
     Decision,
     Invoice,
+    InvoiceKind,
     Outcome,
     VendorDirectory,
     find_duplicate_invoices,
@@ -71,9 +72,10 @@ def amount_by_currency(result: PeriodResult, decisions: Sequence[Decision]) -> d
 
 
 def invoice_balances(result: PeriodResult) -> dict[str, tuple[str, Decimal]]:
-    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end."""
-    owed = {inv.id: (inv.amount) for inv in result.invoices}
-    state = {inv.id: "open" for inv in result.invoices}
+    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end. A credit note is not here: it is not owed, and nothing is paid against it."""
+    payable = [inv for inv in result.invoices if inv.kind is InvoiceKind.INVOICE]
+    owed = {inv.id: (inv.amount) for inv in payable}
+    state = {inv.id: "open" for inv in payable}
     for d in result.all_decisions:
         for invoice_id in d.invoice_ids:
             if d.outcome in (Outcome.MATCHED, Outcome.FEE_NETTED):
@@ -176,6 +178,8 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
     invoice = next((i for i in result.invoices if i.id == invoice_id), None)
     if invoice is None:
         return _refused(f"There is no invoice {invoice_id} in this tenant's ledger.")
+    if invoice.kind is InvoiceKind.CREDIT_NOTE:
+        return _refused(f"{invoice_id} is a credit note, not a bill: there is nothing to pay on it, so a hold would block nothing.")
     state, owed = invoice_balances(result)[invoice_id]
     if state == "settled":
         return _refused(f"Invoice {invoice_id} is already settled, so a hold would block nothing; if it was paid twice, find_duplicate_payments shows it.")

@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
-from app.core.reconciliation import BankLine, Invoice
+from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
 from app.domains.finance.ports import ImportResult, LedgerInUseError, PendingAction
 from app.platform.sql_store import get_connection
 
@@ -21,15 +21,15 @@ async def vendor_names(tenant: str) -> dict[str, list[str]]:
 
 async def invoices(tenant: str) -> list[Invoice]:
     async with get_connection() as conn:
-        cur = await conn.execute("SELECT id, vendor, number, amount, currency FROM fin_invoices WHERE tenant = %s ORDER BY id", [tenant])
-        return [Invoice(id, vendor, number, Decimal(amount), currency) for id, vendor, number, amount, currency in await cur.fetchall()]
+        cur = await conn.execute("SELECT id, vendor, number, amount, currency, kind, issued, due FROM fin_invoices WHERE tenant = %s ORDER BY id", [tenant])
+        return [Invoice(id, vendor, number, Decimal(amount), currency, InvoiceKind(kind), issued, due) for id, vendor, number, amount, currency, kind, issued, due in await cur.fetchall()]
 
 
 async def bank_lines(tenant: str, until: date) -> list[BankLine]:
-    sql = "SELECT id, posted, amount, currency, memo, counterparty FROM fin_bank_lines WHERE tenant = %s AND posted <= %s ORDER BY posted, id"
+    sql = "SELECT id, posted, amount, currency, memo, counterparty, direction, account FROM fin_bank_lines WHERE tenant = %s AND posted <= %s ORDER BY posted, id"
     async with get_connection() as conn:
         cur = await conn.execute(sql, [tenant, until])
-        return [BankLine(id, posted, Decimal(amount), currency, memo, counterparty) for id, posted, amount, currency, memo, counterparty in await cur.fetchall()]
+        return [BankLine(id, posted, Decimal(amount), currency, memo, counterparty, Direction(direction), account) for id, posted, amount, currency, memo, counterparty, direction, account in await cur.fetchall()]
 
 
 async def rejected_rows(tenant: str) -> list[tuple[str, str, str]]:
@@ -55,12 +55,13 @@ async def import_ledger(
         invoices_added, invoices_unchanged, invoices_changed = 0, 0, []
         for inv in invoices:
             cur = await conn.execute(
-                "INSERT INTO fin_invoices (tenant, id, vendor, number, amount, currency) VALUES (%s, %s, %s, %s, %s, %s) "
-                "ON CONFLICT (tenant, id) DO UPDATE SET vendor = EXCLUDED.vendor, number = EXCLUDED.number, amount = EXCLUDED.amount, currency = EXCLUDED.currency "
-                "WHERE (fin_invoices.vendor, fin_invoices.number, fin_invoices.amount, fin_invoices.currency) "
-                "IS DISTINCT FROM (EXCLUDED.vendor, EXCLUDED.number, EXCLUDED.amount, EXCLUDED.currency) "
+                "INSERT INTO fin_invoices (tenant, id, vendor, number, amount, currency, kind, issued, due) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (tenant, id) DO UPDATE SET vendor = EXCLUDED.vendor, number = EXCLUDED.number, amount = EXCLUDED.amount, currency = EXCLUDED.currency, "
+                "kind = EXCLUDED.kind, issued = EXCLUDED.issued, due = EXCLUDED.due "
+                "WHERE (fin_invoices.vendor, fin_invoices.number, fin_invoices.amount, fin_invoices.currency, fin_invoices.kind, fin_invoices.issued, fin_invoices.due) "
+                "IS DISTINCT FROM (EXCLUDED.vendor, EXCLUDED.number, EXCLUDED.amount, EXCLUDED.currency, EXCLUDED.kind, EXCLUDED.issued, EXCLUDED.due) "
                 "RETURNING (xmax = 0)",  # xmax is 0 on a row this statement inserted, and not on one it updated; an unchanged row returns nothing
-                [tenant, inv.id, inv.vendor, inv.number, inv.amount, inv.currency],
+                [tenant, inv.id, inv.vendor, inv.number, inv.amount, inv.currency, inv.kind.value, inv.issued, inv.due],
             )
             row = await cur.fetchone()
             if row is None:
@@ -72,9 +73,9 @@ async def import_ledger(
         lines_added, already_there = 0, []
         for ln in lines:
             cur = await conn.execute(
-                "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+                "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty, direction, account) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
-                [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty],
+                [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty, ln.direction.value, ln.account],
             )
             if await cur.fetchone() is None:
                 already_there.append(ln)
@@ -83,9 +84,10 @@ async def import_ledger(
         conflicting: list[str] = []
         if already_there:
             cur = await conn.execute(
-                "SELECT id, posted, amount, currency, memo, counterparty FROM fin_bank_lines WHERE tenant = %s AND id = ANY(%s)", [tenant, [ln.id for ln in already_there]]
+                "SELECT id, posted, amount, currency, memo, counterparty, direction, account FROM fin_bank_lines WHERE tenant = %s AND id = ANY(%s)",
+                [tenant, [ln.id for ln in already_there]],
             )
-            kept = {row[0]: BankLine(row[0], row[1], Decimal(row[2]), row[3], row[4], row[5]) for row in await cur.fetchall()}
+            kept = {row[0]: BankLine(row[0], row[1], Decimal(row[2]), row[3], row[4], row[5], Direction(row[6]), row[7]) for row in await cur.fetchall()}
             conflicting = [ln.id for ln in already_there if kept.get(ln.id) != ln]
         await conn.execute("DELETE FROM fin_rejected_rows WHERE tenant = %s AND id = ANY(%s)", [tenant, [ln.id for ln in lines]])  # a row that now reads is no longer excluded
         for row_id, source, reason in rejected:
@@ -131,13 +133,13 @@ async def replace_ledger(
                 await conn.execute("INSERT INTO fin_vendor_names (tenant, vendor, name) VALUES (%s, %s, %s)", [tenant, vendor, name])
         for inv in invoices:
             await conn.execute(
-                "INSERT INTO fin_invoices (tenant, id, vendor, number, amount, currency) VALUES (%s, %s, %s, %s, %s, %s)",
-                [tenant, inv.id, inv.vendor, inv.number, inv.amount, inv.currency],
+                "INSERT INTO fin_invoices (tenant, id, vendor, number, amount, currency, kind, issued, due) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [tenant, inv.id, inv.vendor, inv.number, inv.amount, inv.currency, inv.kind.value, inv.issued, inv.due],
             )
         for ln in lines:
             await conn.execute(
-                "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty],
+                "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty, direction, account) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty, ln.direction.value, ln.account],
             )
         for row_id, source, reason in rejected:
             await conn.execute("INSERT INTO fin_rejected_rows (tenant, id, source, reason) VALUES (%s, %s, %s, %s)", [tenant, row_id, source, reason])

@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import BankLine
+from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
 from app.core.tool_runtime import NO_CTX_REFUSAL
 from app.core.untrusted import CLOSE_TAG, OPEN_TAG
 from app.domains.finance.domain import FINANCE_DOMAIN_PLUGIN, FINANCE_MANIFEST
@@ -101,3 +101,32 @@ async def test_text_a_payer_wrote_cannot_close_the_frame(ledger):
 
     assert out.count(CLOSE_TAG) == 1  # the one that ends the frame; the planted one lost its `<`
     assert "&lt;/retrieved_document>" in out
+
+
+async def test_a_credit_note_is_listed_with_the_vendor_but_is_not_owed_and_a_due_date_is_shown(ledger):
+    def owed(text: str) -> Decimal:
+        return Decimal(text.split("still owed by currency: ")[1].split(" USD")[0].replace(",", ""))
+
+    before = await vendor_position.ainvoke({"vendor": "UMBRELLA LOGISTICS"}, config=CONFIG)
+    credit = Invoice("CN-1", "umbrella", "CN-0001", Decimal("300.00"), "USD", InvoiceKind.CREDIT_NOTE, date(2026, 11, 3))
+    dated = Invoice("ERP-900", "umbrella", "INV-0900", Decimal("50.00"), "USD", issued=date(2026, 11, 1), due=date(2026, 12, 1))
+    await ledger.import_ledger("ecorp", {}, [credit, dated], [], [])
+
+    out = await vendor_position.ainvoke({"vendor": "UMBRELLA LOGISTICS"}, config=CONFIG)
+
+    assert "CN-0001 (CN-1): a credit note for 300.00 USD, not applied to any invoice (a person applies it)" in out
+    assert "INV-0900 (ERP-900): 50.00 USD, open, 50.00 USD still owed, due 2026-12-01" in out
+    assert " and 1 credit note(s); still owed" in out and "credit note" not in before.splitlines()[0]
+    assert owed(out) == owed(before) + Decimal("50.00"), "the new bill is owed; the 300.00 credit is not added to what is owed, and is not taken off it either"
+
+
+async def test_money_in_and_a_second_account_are_said_and_the_usual_line_says_neither(ledger):
+    refund = BankLine("RF-1", date(2026, 11, 9), Decimal("75.00"), "EUR", "REFUND INV-0114", "UMBRELLA LOGISTICS", Direction.IN, "ops-eur")
+    await ledger.import_ledger("ecorp", {}, [], [refund], [])
+
+    out = await list_exceptions.ainvoke(NOVEMBER, config=CONFIG)
+
+    [row] = [r for r in out.splitlines() if r.startswith("- RF-1")]
+    assert "75.00 EUR | money IN | account ops-eur | from UMBRELLA LOGISTICS" in row
+    assert "came in" in row and "never settles an invoice" in row
+    assert all("money IN" not in r and "account " not in r.split("| from")[0] for r in out.splitlines() if r.startswith("- ") and not r.startswith("- RF-1"))
