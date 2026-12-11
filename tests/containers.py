@@ -80,6 +80,22 @@ def _shared_root() -> Path:
     return root
 
 
+def working_set_bytes(memory_stats: dict[str, Any]) -> int:
+    """A container's memory the way `docker stats` shows it: the kernel's `usage` minus the file cache it can drop at once.
+
+    `usage` counts page cache, and how much there is depends on the runner's disk and on what was read when (381 MiB of 1,332 on
+    the ML service, measured), so a bound on it moves between runs with nothing changed (pattern 183). cgroup v1 names the cache
+    `total_inactive_file`, v2 `inactive_file`; with neither (or a cache larger than usage, which is a bug in a report) the raw
+    usage stands, the same order the Docker CLI uses."""
+    usage = int(memory_stats["usage"])
+    stats = memory_stats.get("stats") or {}
+    for key in ("total_inactive_file", "inactive_file"):
+        cache = stats.get(key)
+        if cache is not None and cache < usage:
+            return usage - int(cache)
+    return usage
+
+
 def _container_is_running(container_id: str) -> bool:
     try:
         import docker

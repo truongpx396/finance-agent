@@ -24,7 +24,7 @@ Each pattern states the mechanism, the real bug behind it and the gap still open
 | [TOOL_PATTERNS.md](TOOL_PATTERNS.md) | 21, 28, 32, 50, 78, 87, 108, 110, 148, 151, 152, 157, 181 | Data tools, MCP in and out, scrubbing, crawl and sandbox, web search, reading a stored mail, what a mail's reader sees, a finance write that records what the rules support |
 | [RETRIEVAL_AND_MODEL_PATTERNS.md](RETRIEVAL_AND_MODEL_PATTERNS.md) | 18, 20, 24, 33, 38, 67, 68, 73, 74, 128, 132, 136, 149, 156, 164 | Memory, retrieval, ingestion, embeddings, model choice and routing, the mail classifier, screening a long text, a system run's opening and a playbook found by name |
 | [COST_GOVERNANCE.md](COST_GOVERNANCE.md) | 26, 51, 57, 58, 62-64, 74, 120, 135 | How spend is priced, metered and capped; the gateway backstop |
-| [ENGINEERING_PATTERNS.md](ENGINEERING_PATTERNS.md) | 40, 48, 59, 60, 69, 72, 75-77, 83, 86-88, 90, 95, 100-102, 106, 107, 125, 146, 159, 160, 177, 182 | Settings, tests, builds and measurements, test emails as data, the mail demo, a scenario's expected tool calls, a copy's own image names |
+| [ENGINEERING_PATTERNS.md](ENGINEERING_PATTERNS.md) | 40, 48, 59, 60, 69, 72, 75-77, 83, 86-88, 90, 95, 100-102, 106, 107, 125, 146, 159, 160, 177, 182, 183 | Settings, tests, builds and measurements, test emails as data, the mail demo, a scenario's expected tool calls, a copy's own image names, a container's working set |
 | [`packages/billing/docs/PATTERNS.md`](../packages/billing/docs/PATTERNS.md) | 52-56, 61, 65, 66 | The credit wallet, webhooks, export, reconciliation |
 
 ## Reference and records
