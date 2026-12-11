@@ -10,6 +10,8 @@ followup-sweep:  ## One-shot sweep of due sales follow-ups, drafting nudges for 
 
 finance-load:  ## Load the seeded sample month into a tenant's finance ledger (TENANT=ecorp): adds, deletes nothing; ARGS=--replace swaps the whole ledger; needs `make up`
 	python -m scripts.tools.finance_load --tenant $(or $(TENANT),ecorp) $(ARGS)
+finance-period:  ## Sign a finance month off or reopen it, or list the states: ARGS="--tenant ecorp --period 2026-11 --state reconciled --by maya"; needs `make up`
+	python -m scripts.tools.finance_period $(ARGS)
 
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
 	python -m scripts.jobs.tool_call_dedup_sweep

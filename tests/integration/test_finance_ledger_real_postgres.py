@@ -12,8 +12,14 @@ import pytest
 from psycopg import errors as pg_errors
 
 from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
+from app.core.statements import Statement
 from app.domains.finance import store
-from app.domains.finance.ports import LedgerInUseError
+from app.domains.finance.ports import (
+    LedgerInUseError,
+    PeriodClosedError,
+    PeriodStateError,
+    StatementRefusedError,
+)
 from tests.containers import ensure_postgres
 from tests.integration.schema_reapply import reapply
 
@@ -31,7 +37,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def ledger(monkeypatch, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "42-finance-ledger-dimensions.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "42-finance-ledger-dimensions.sql", "43-finance-statements-and-periods.sql"):
         await reapply(appdata_url, script)  # the cached container may predate them; twice is safe
 
     @asynccontextmanager
@@ -212,3 +218,119 @@ async def test_a_changed_due_date_updates_the_invoice(ledger):
 
     assert result.invoices_changed == ("ERP-1",)
     assert await ledger.invoices(tenant) == [moved]
+
+
+NOV = Statement("main", "USD", date(2026, 11, 1), date(2026, 11, 30), Decimal("1000.00"), Decimal("900.00"))
+
+
+async def _events(appdata_url: str, tenant: str) -> list[tuple[str, str, str, str]]:
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+        cur = await conn.execute("SELECT period, from_state, to_state, changed_by FROM fin_period_events WHERE tenant = %s ORDER BY id", [tenant])
+        return list(await cur.fetchall())
+
+
+async def test_a_statement_is_stored_with_its_lines_and_the_same_one_again_changes_nothing(ledger):
+    tenant = _tenant()
+
+    first = await ledger.import_statement(tenant, NOV, [LINE])
+    again = await ledger.import_statement(tenant, NOV, [LINE])
+
+    assert (first.lines_added, again.lines_added, again.lines_unchanged) == (1, 0, 1)
+    assert await ledger.statements(tenant) == [NOV]
+
+
+async def test_a_restated_statement_is_refused_and_its_lines_are_not_kept_either(ledger):
+    tenant = _tenant()
+    await ledger.import_statement(tenant, NOV, [LINE])
+    restated = Statement("main", "USD", NOV.start, NOV.end, NOV.opening, Decimal("899.00"))
+    extra = BankLine("B-2", date(2026, 11, 3), Decimal("1.00"), "USD", "m", "c")
+
+    with pytest.raises(StatementRefusedError, match="does not restate"):
+        await ledger.import_statement(tenant, restated, [LINE, extra])
+
+    assert await ledger.statements(tenant) == [NOV]
+    assert [ln.id for ln in await ledger.bank_lines(tenant, date(2026, 12, 31))] == ["B-1"], "the refusal rolled the whole import back"
+
+
+async def test_a_month_goes_through_its_steps_with_every_step_kept_and_a_repeat_adds_no_event(ledger, appdata_url):
+    tenant = _tenant()
+
+    await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")
+    await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")
+    await ledger.set_period_state(tenant, "2026-11", "open", "maya")
+    await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")
+    await ledger.set_period_state(tenant, "2026-11", "locked", "sam")
+
+    assert await ledger.period_states(tenant) == {"2026-11": "locked"}
+    assert await _events(appdata_url, tenant) == [
+        ("2026-11", "open", "reconciled", "maya"),
+        ("2026-11", "reconciled", "open", "maya"),
+        ("2026-11", "open", "reconciled", "maya"),
+        ("2026-11", "reconciled", "locked", "sam"),
+    ]
+    with pytest.raises(PeriodStateError, match="final"):
+        await ledger.set_period_state(tenant, "2026-11", "open", "maya")
+
+
+async def test_the_database_refuses_a_month_that_is_not_a_month_or_a_state_it_does_not_know(ledger, appdata_url):
+    tenant = _tenant()
+    for period, state in (("2026-13", "reconciled"), ("Nov 2026", "reconciled"), ("2026-11", "approved")):
+        async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+            with pytest.raises(pg_errors.CheckViolation):
+                await conn.execute("INSERT INTO fin_periods (tenant, period, state, changed_by) VALUES (%s, %s, %s, 'x')", [tenant, period, state])
+
+
+async def test_a_signed_off_month_refuses_a_new_line_and_writes_nothing_and_takes_a_line_it_has(ledger):
+    tenant = _tenant()
+    await ledger.import_ledger(tenant, VENDORS, [INV], [LINE], [])
+    await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")
+    new = BankLine("B-2", date(2026, 11, 20), Decimal("1.00"), "USD", "m", "c")
+    december = BankLine("B-3", date(2026, 12, 2), Decimal("2.00"), "USD", "m", "c")
+
+    with pytest.raises(PeriodClosedError, match=r"1 new line\(s\) are dated in 2026-11 \(reconciled\)"):
+        await ledger.import_ledger(tenant, VENDORS, [INV], [LINE, new, december], [])
+    harmless = await ledger.import_ledger(tenant, VENDORS, [INV], [LINE, december], [])  # a line already there, and a month that is open
+
+    assert [ln.id for ln in await ledger.bank_lines(tenant, date(2026, 12, 31))] == ["B-1", "B-3"], "B-2 was refused, and so was nothing else of that failed import"
+    assert (harmless.lines_added, harmless.lines_unchanged) == (1, 1)
+
+
+async def test_replace_is_refused_while_a_month_is_signed_off(ledger):
+    tenant = _tenant()
+    await ledger.import_ledger(tenant, VENDORS, [INV], [LINE], [])
+    await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")
+
+    with pytest.raises(PeriodClosedError, match="2026-11 are signed off"):
+        await ledger.replace_ledger(tenant, VENDORS, [], [], [])
+
+    assert await ledger.invoices(tenant) == [INV]
+
+
+async def test_a_signed_off_month_belongs_to_one_tenant(ledger):
+    mine, other = _tenant(), _tenant()
+    await ledger.set_period_state(other, "2026-11", "reconciled", "maya")
+
+    await ledger.import_ledger(mine, VENDORS, [], [LINE], [])
+
+    assert await ledger.period_states(mine) == {}
+
+
+async def test_a_write_waits_for_the_tenants_lock_and_another_tenant_does_not(ledger, appdata_url, monkeypatch):
+    tenant, other = _tenant(), _tenant()
+
+    @asynccontextmanager
+    async def impatient():  # a writer that gives up after 300 ms of waiting, so a held lock shows as an error instead of a hang
+        async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+            await conn.execute("SET lock_timeout = 300")
+            yield conn
+
+    monkeypatch.setattr(store, "get_connection", impatient)
+    async with await psycopg.AsyncConnection.connect(appdata_url) as holder:
+        await holder.execute("SELECT pg_advisory_xact_lock(hashtext('fin-ledger'), hashtext(%s))", [tenant])
+
+        with pytest.raises(pg_errors.LockNotAvailable):
+            await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")
+        await ledger.set_period_state(other, "2026-11", "reconciled", "maya")
+
+    await ledger.set_period_state(tenant, "2026-11", "reconciled", "maya")  # the holder committed: the lock is gone
+    assert await ledger.period_states(tenant) == {"2026-11": "reconciled"}

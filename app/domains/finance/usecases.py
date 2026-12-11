@@ -7,6 +7,7 @@ line up to the period's end, because a payment's meaning depends on the ones bef
 invoice and a line; what the rules did with them, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
 key is built here from the kind, the invoice and the line, so the same decision lands once however many times it is proposed (Principle IV).
 """
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -25,9 +26,18 @@ from app.core.reconciliation import (
     find_duplicate_invoices,
     reconcile,
 )
+from app.core.statements import (
+    PeriodState,
+    Statement,
+    months_between,
+    period_of,
+    statement_refusal,
+)
 from app.domains.finance.ports import (
     ImportResult,
     PendingAction,
+    PeriodStateError,
+    StatementRefusedError,
     action_store,
     ledger_store,
 )
@@ -102,6 +112,36 @@ async def import_ledger(
     return await store.import_ledger(tenant, vendors, invoices, lines, rejected)
 
 
+async def import_statement(
+    tenant: str, statement: Statement, lines: Sequence[BankLine], unreadable: Sequence[tuple[str, str, str]] = ()
+) -> ImportResult:
+    """A bank statement comes in only if its lines explain its balances exactly (`statement_refusal`: opening plus the lines' movement equals closing, every line on its account,
+    currency and days, no row that could not be read). One that does not is refused whole, with the reason, and nothing is stored: a month reconciled on a file with a line missing
+    is reconciled on sand. The lines then go in as `import_ledger`'s do (idempotent on the bank's ids), with the statement's balances kept as the proof it was checked."""
+    reason = statement_refusal(statement, lines, len(unreadable))
+    if reason is not None:
+        raise StatementRefusedError(reason)
+    return await ledger_store.get().import_statement(tenant, statement, lines)
+
+
+_MONTH = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+
+
+async def set_period_state(tenant: str, period: str, target: PeriodState, changed_by: str) -> None:
+    """A person's step on a month's sign-off (open, reconciled, locked), with who took it. Not a tool of the agent: signing off is a person's act, so the model has no way to do it."""
+    if not _MONTH.match(period):
+        raise PeriodStateError(f"{period!r} is not a month written YYYY-MM")
+    if not changed_by.strip():
+        raise PeriodStateError("a change of state records who made it")
+    await ledger_store.get().set_period_state(tenant, period, target.value, changed_by.strip())
+
+
+async def month_states(tenant: str, first: date, last: date) -> list[tuple[str, str]]:
+    """Each month a range touches and its state; a month nobody signed off is open."""
+    stored = await ledger_store.get().period_states(tenant)
+    return [(month, stored.get(month, PeriodState.OPEN.value)) for month in months_between(first, last)]
+
+
 async def load_ledger(
     tenant: str,
     vendors: Mapping[str, Sequence[str]],
@@ -165,6 +205,10 @@ async def post_match(tenant: str, principal: str, invoice_id: str, bank_line_id:
         return _refused(f"The rules did not pair bank line {bank_line_id} with invoice {invoice_id}.")
     if decision.outcome not in (Outcome.MATCHED, Outcome.FEE_NETTED):
         return _refused(f"The rules placed bank line {bank_line_id} as {decision.outcome.value}, which is not a match to post; a person resolves it.")
+    month = period_of(result.lines[bank_line_id].posted)
+    state = (await ledger_store.get().period_states(tenant)).get(month, PeriodState.OPEN.value)
+    if state != PeriodState.OPEN.value:
+        return _refused(f"Bank line {bank_line_id} is dated in {month}, which is {state}: a signed-off month does not change, so nothing is posted to it.")
     return await _record(tenant, principal, ActionKind.POST_MATCH, invoice, bank_line_id, decision.outcome.value, invoice.amount, tool_call_id)
 
 

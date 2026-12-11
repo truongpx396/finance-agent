@@ -30,6 +30,7 @@ from app.domains.finance.usecases import (
     PeriodResult,
     amount_by_currency,
     invoice_balances,
+    month_states,
     reconcile_period,
 )
 from app.domains.shared.mail_tools import make_mail_tools
@@ -112,6 +113,7 @@ async def _reconciliation_summary_impl(start: str, end: str, ctx: SecurityCtx) -
         f"Amount in unmatched and duplicate lines, by currency: {totals_text(amount_by_currency(result, result.in_period(Outcome.UNMATCHED) + result.in_period(Outcome.DUPLICATE)))}.",
         f"Invoices entered twice in the ERP: {len(result.duplicate_invoices())}.",
         f"Rows excluded when the ledger was loaded: {len(result.rejected)} (a row that could not be read has no date, so this counts the whole ledger, not the period).",
+        "Month state (open, or signed off as reconciled or locked): " + ", ".join(f"{month} {state}" for month, state in await month_states(ctx["tenant"], first, last)) + ".",
     ]
     if result.rejected:
         lines.append(frame_untrusted("\n".join(f"- {row_id} ({source}): {why}" for row_id, source, why in result.rejected[:MAX_LISTED])))

@@ -8,7 +8,13 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.core.reconciliation import BankLine, Invoice
-from app.domains.finance.ports import ImportResult
+from app.core.statements import PeriodState, Statement, period_of, transition_refusal
+from app.domains.finance.ports import (
+    ImportResult,
+    PeriodClosedError,
+    PeriodStateError,
+    StatementRefusedError,
+)
 
 
 @dataclass
@@ -17,6 +23,9 @@ class _Ledger:
     invoices: list[Invoice] = field(default_factory=list)
     lines: list[BankLine] = field(default_factory=list)
     rejected: list[tuple[str, str, str]] = field(default_factory=list)
+    statements: list[Statement] = field(default_factory=list)
+    periods: dict[str, str] = field(default_factory=dict)  # month -> reconciled | locked; absent is open
+    events: list[tuple[str, str, str, str]] = field(default_factory=list)  # (month, from, to, who)
 
 
 class InMemoryLedgerStore:
@@ -61,7 +70,48 @@ class InMemoryLedgerStore:
         lines: Sequence[BankLine],
         rejected: Sequence[tuple[str, str, str]],
     ) -> None:
+        signed_off = sorted(self.tenants[tenant].periods)
+        if signed_off:
+            raise PeriodClosedError(f"{', '.join(signed_off)} are signed off: replacing the ledger would change them; import instead")
         self.tenants[tenant] = _Ledger({v: list(n) for v, n in vendors.items()}, list(invoices), list(lines), list(rejected))
+
+    @staticmethod
+    def _refuse_new_lines_in_closed_months(ledger: _Ledger, lines: Sequence[BankLine]) -> None:
+        known = {ln.id for ln in ledger.lines}
+        new = [ln for ln in lines if ln.id not in known and period_of(ln.posted) in ledger.periods]
+        if new:
+            which = ", ".join(f"{m} ({ledger.periods[m]})" for m in sorted({period_of(ln.posted) for ln in new}))
+            raise PeriodClosedError(f"{len(new)} new line(s) are dated in {which}: a signed-off month does not change")
+
+    async def import_statement(self, tenant: str, statement: Statement, lines: Sequence[BankLine]) -> ImportResult:
+        ledger = self.tenants[tenant]
+        self._refuse_new_lines_in_closed_months(ledger, lines)
+        on_file = next((s for s in ledger.statements if (s.account, s.end) == (statement.account, statement.end)), None)
+        if on_file is not None and on_file != statement:
+            raise StatementRefusedError(f"a statement for account {statement.account!r} ending {statement.end} is already on file with other balances; a bank does not restate one")
+        if on_file is None:
+            ledger.statements.append(statement)
+        return await self.import_ledger(tenant, {}, [], lines, [])
+
+    async def statements(self, tenant: str) -> list[Statement]:
+        return sorted(self.tenants[tenant].statements, key=lambda s: (s.account, s.end))
+
+    async def period_states(self, tenant: str) -> dict[str, str]:
+        return dict(self.tenants[tenant].periods)
+
+    async def set_period_state(self, tenant: str, period: str, target: str, changed_by: str) -> None:
+        ledger = self.tenants[tenant]
+        current, wanted = PeriodState(ledger.periods.get(period, "open")), PeriodState(target)
+        refusal = transition_refusal(current, wanted)
+        if refusal:
+            raise PeriodStateError(f"{period}: {refusal}")
+        if current is wanted:
+            return
+        ledger.events.append((period, current.value, wanted.value, changed_by))
+        if wanted is PeriodState.OPEN:
+            ledger.periods.pop(period, None)
+        else:
+            ledger.periods[period] = wanted.value
 
     async def import_ledger(
         self,
@@ -72,6 +122,7 @@ class InMemoryLedgerStore:
         rejected: Sequence[tuple[str, str, str]],
     ) -> ImportResult:
         ledger = self.tenants[tenant]
+        self._refuse_new_lines_in_closed_months(ledger, lines)
         for vendor, names in vendors.items():
             known = ledger.vendors.setdefault(vendor, [])
             known.extend(name for name in names if all(name not in other for other in ledger.vendors.values()))

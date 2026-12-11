@@ -7,8 +7,14 @@ from decimal import Decimal
 import pytest
 
 from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
+from app.core.statements import Statement
 from app.domains.finance import store
-from app.domains.finance.ports import LedgerInUseError
+from app.domains.finance.ports import (
+    LedgerInUseError,
+    PeriodClosedError,
+    PeriodStateError,
+    StatementRefusedError,
+)
 
 
 class _Cursor:
@@ -73,7 +79,7 @@ async def test_replace_ledger_deletes_then_inserts_every_row_for_the_one_tenant(
     await store.replace_ledger("ecorp", {"acme": ["Acme Corp", "ACME CORP SG"]}, invoices, lines, [("B1", "bank_b", "amount is missing")])
 
     kinds = [sql.split()[0] for sql, _ in conn.statements]
-    assert kinds == ["SELECT"] + ["DELETE"] * 4 + ["INSERT"] * 5  # the open-action guard first, then the swap
+    assert kinds == ["SELECT"] * 3 + ["DELETE"] * 4 + ["INSERT"] * 5  # the tenant lock, the signed-off months and the open actions are looked at first, then the swap
     assert all(params[0] == "ecorp" for _, params in conn.statements)
     assert all("%s" in sql and "ecorp" not in sql for sql, _ in conn.statements)  # parameters, never values in the text
 
@@ -85,8 +91,8 @@ async def test_replace_ledger_refuses_and_deletes_nothing_while_an_open_action_p
     with pytest.raises(LedgerInUseError, match="7, 9"):
         await store.replace_ledger("ecorp", {}, [], [], [])
 
-    assert [sql.split()[0] for sql, _ in conn.statements] == ["SELECT"], "nothing was deleted"
-    sql, params = conn.statements[0]
+    assert {sql.split()[0] for sql, _ in conn.statements} == {"SELECT"}, "nothing was deleted"
+    sql, params = conn.statements[-1]
     assert "status = 'open'" in sql and params[0] == "ecorp"
 
 
@@ -141,3 +147,73 @@ async def test_a_line_that_arrives_again_on_another_account_is_a_conflict_not_a_
     result = await store.import_ledger("ecorp", {}, [], [elsewhere], [])
 
     assert result.lines_conflicting == ("L1",)
+
+
+async def test_every_write_takes_the_tenants_lock_first_so_a_sign_off_cannot_slip_between_the_check_and_the_insert(monkeypatch):
+    conn = _Connection(by_statement={"RETURNING period_end": [(date(2026, 11, 30),)]})
+    _bind(monkeypatch, conn)
+    line = BankLine("L1", date(2026, 11, 2), Decimal("1.00"), "USD", "m", "c")
+    statement = Statement("main", "USD", date(2026, 11, 1), date(2026, 11, 30), Decimal("10.00"), Decimal("9.00"))
+
+    for write in (
+        lambda: store.import_ledger("ecorp", {}, [], [line], []),
+        lambda: store.import_statement("ecorp", statement, [line]),
+        lambda: store.set_period_state("ecorp", "2026-11", "reconciled", "maya"),
+        lambda: store.replace_ledger("ecorp", {}, [], [], []),
+    ):
+        conn.statements.clear()
+        await write()
+        first_sql, first_params = conn.statements[0]
+        assert "pg_advisory_xact_lock" in first_sql and first_params == ["ecorp"]
+
+
+async def test_a_new_line_in_a_signed_off_month_is_refused_before_anything_is_written(monkeypatch):
+    conn = _Connection(by_statement={"FROM fin_periods": [("2026-11", "locked")], "SELECT id FROM fin_bank_lines": []})
+    _bind(monkeypatch, conn)
+
+    with pytest.raises(PeriodClosedError, match=r"2026-11 \(locked\)"):
+        await store.import_ledger("ecorp", {}, [], [BankLine("L1", date(2026, 11, 2), Decimal("1.00"), "USD", "m", "c")], [])
+
+    assert not any(sql.startswith(("INSERT", "DELETE", "UPDATE")) for sql, _ in conn.statements)
+
+
+async def test_a_line_the_ledger_already_has_is_no_change_so_a_signed_off_month_takes_the_same_statement_again(monkeypatch):
+    conn = _Connection(by_statement={"FROM fin_periods": [("2026-11", "locked")], "SELECT id FROM fin_bank_lines": [("L1",)], "RETURNING id": []})
+    _bind(monkeypatch, conn)
+    posted = date(2026, 11, 2)
+    conn._by_statement["FROM fin_bank_lines WHERE tenant = %s AND id = ANY"] = [("L1", posted, "1.00", "USD", "m", "c", "out", "main")]
+
+    result = await store.import_ledger("ecorp", {}, [], [BankLine("L1", posted, Decimal("1.00"), "USD", "m", "c")], [])
+
+    assert (result.lines_added, result.lines_unchanged, result.lines_conflicting) == (0, 1, ())
+
+
+async def test_a_statement_already_on_file_with_other_balances_is_refused_not_replaced(monkeypatch):
+    conn = _Connection(by_statement={"RETURNING period_end": [], "FROM fin_statements WHERE": [("USD", date(2026, 11, 1), "10.00", "8.00")]})
+    _bind(monkeypatch, conn)
+    statement = Statement("main", "USD", date(2026, 11, 1), date(2026, 11, 30), Decimal("10.00"), Decimal("9.00"))
+
+    with pytest.raises(StatementRefusedError, match="already on file with other balances"):
+        await store.import_statement("ecorp", statement, [])
+
+
+async def test_a_step_a_month_cannot_take_is_refused_and_writes_nothing_and_a_repeat_is_a_no_op(monkeypatch):
+    conn = _Connection(by_statement={"SELECT state FROM fin_periods": [("locked",)]})
+    _bind(monkeypatch, conn)
+    with pytest.raises(PeriodStateError, match="final"):
+        await store.set_period_state("ecorp", "2026-11", "open", "maya")
+    await store.set_period_state("ecorp", "2026-11", "locked", "maya")  # already there
+
+    assert not any(sql.startswith(("INSERT", "UPDATE")) for sql, _ in conn.statements)
+
+
+async def test_a_step_is_one_state_row_and_one_event_row_for_the_one_tenant(monkeypatch):
+    conn = _Connection()  # no row: the month is open
+    _bind(monkeypatch, conn)
+
+    await store.set_period_state("ecorp", "2026-11", "reconciled", "maya")
+
+    writes = [(sql, params) for sql, params in conn.statements if sql.startswith("INSERT")]
+    assert [sql.split("(")[0].strip() for sql, _ in writes] == ["INSERT INTO fin_periods", "INSERT INTO fin_period_events"]
+    assert writes[0][1] == ["ecorp", "2026-11", "reconciled", "maya"]
+    assert writes[1][1] == ["ecorp", "2026-11", "open", "reconciled", "maya"]
