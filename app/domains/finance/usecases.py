@@ -136,6 +136,11 @@ async def set_period_state(tenant: str, period: str, target: PeriodState, change
     await ledger_store.get().set_period_state(tenant, period, target.value, changed_by.strip())
 
 
+async def signed_off_months(tenant: str) -> dict[str, str]:
+    """`month -> reconciled | locked` for every month a person has signed off; a month not listed is open."""
+    return await ledger_store.get().period_states(tenant)
+
+
 async def month_states(tenant: str, first: date, last: date) -> list[tuple[str, str]]:
     """Each month a range touches and its state; a month nobody signed off is open."""
     stored = await ledger_store.get().period_states(tenant)

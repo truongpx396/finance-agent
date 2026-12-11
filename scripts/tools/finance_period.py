@@ -9,13 +9,12 @@ import asyncio
 
 from app.bootstrap import wire
 from app.core.statements import PeriodState
-from app.domains.finance.ports import ledger_store
-from app.domains.finance.usecases import set_period_state
+from app.domains.finance.usecases import set_period_state, signed_off_months
 
 
 async def run(tenant: str, period: str | None, state: str | None, by: str | None) -> str:
     if period is None:
-        states = await ledger_store.get().period_states(tenant)
+        states = await signed_off_months(tenant)
         return "\n".join(f"{month}: {value}" for month, value in sorted(states.items())) or f"{tenant}: every month is open"
     if state is None or by is None:
         raise SystemExit("--state and --by are needed to change a month")

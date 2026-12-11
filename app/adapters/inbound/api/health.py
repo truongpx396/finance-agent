@@ -184,6 +184,9 @@ APPDATA_TABLES: tuple[tuple[str, str], ...] = (
     ("fin_pending_actions", "40-finance-actions.sql"),
     ("fin_bank_lines", "39-finance-ledger.sql"),
     ("fin_rejected_rows", "39-finance-ledger.sql"),
+    ("fin_statements", "43-finance-statements-and-periods.sql"),
+    ("fin_periods", "43-finance-statements-and-periods.sql"),
+    ("fin_period_events", "43-finance-statements-and-periods.sql"),
 )
 APPDATA_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("chat_sessions", "approval_waiting", "27-chat-sessions-approval-waiting.sql"),
