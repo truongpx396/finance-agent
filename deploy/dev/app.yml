@@ -148,6 +148,7 @@ services:
   # Prompt Guard comes from gravitee-io's ONNX port: Meta's repo is gated behind the Llama 4 license, which an anonymous image build cannot accept.
   ml-service:
     <<: *hardened
+    restart: unless-stopped
     tmpfs:
       - /tmp:size=128m  # the models live in the named volume below, not in tmpfs
     build:
