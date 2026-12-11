@@ -314,6 +314,12 @@ agent_claimed_unrun_total = Counter(
     "it is the answer that was wrong.",
 )
 
+agent_ungrounded_number_total = Counter(
+    "agent_ungrounded_number_total",
+    "Final answers of a domain whose figures must come from a tool (`AgentManifest.numbers_from_tools`) that state a number no tool result of the turn contains "
+    "(number_grounding.py, pattern 180): invented, added up, rounded or turned into a percentage by the model. Sent back to quote the tools' figures; replaced if it repeats.",
+)
+
 agent_system_prompt_leak_total = Counter(
     "agent_system_prompt_leak_total",
     "Final answers containing a long, verbatim run of the seeded system "
