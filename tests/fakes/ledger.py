@@ -1,10 +1,14 @@
-"""A fake for `LedgerStore` (`app/domains/finance/ports.py`): each tenant's ledger in memory, read with the same scoping as the SQL (the tenant's rows, lines up to a day)."""
+"""A fake for `LedgerStore` (`app/domains/finance/ports.py`): each tenant's ledger in memory, read with the same scoping as the SQL (the tenant's rows, lines up to a day).
+
+It follows the SQL's import rules (a line is kept, an invoice updated, an alias never moves), which tests/integration/test_finance_ledger_real_postgres.py checks against a real
+Postgres. It does not know the open actions, so its `replace_ledger` has no `LedgerInUseError` guard: that one is the store's, in the same transaction as the delete."""
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
 from app.core.reconciliation import BankLine, Invoice
+from app.domains.finance.ports import ImportResult
 
 
 @dataclass
@@ -58,3 +62,44 @@ class InMemoryLedgerStore:
         rejected: Sequence[tuple[str, str, str]],
     ) -> None:
         self.tenants[tenant] = _Ledger({v: list(n) for v, n in vendors.items()}, list(invoices), list(lines), list(rejected))
+
+    async def import_ledger(
+        self,
+        tenant: str,
+        vendors: Mapping[str, Sequence[str]],
+        invoices: Sequence[Invoice],
+        lines: Sequence[BankLine],
+        rejected: Sequence[tuple[str, str, str]],
+    ) -> ImportResult:
+        ledger = self.tenants[tenant]
+        for vendor, names in vendors.items():
+            known = ledger.vendors.setdefault(vendor, [])
+            known.extend(name for name in names if all(name not in other for other in ledger.vendors.values()))
+        by_id = {inv.id: inv for inv in ledger.invoices}
+        added = unchanged = 0
+        changed_ids: list[str] = []
+        for inv in invoices:
+            if inv.id not in by_id:
+                added += 1
+            elif by_id[inv.id] != inv:
+                changed_ids.append(inv.id)
+            else:
+                unchanged += 1
+            by_id[inv.id] = inv
+        ledger.invoices = list(by_id.values())
+        kept = {ln.id: ln for ln in ledger.lines}
+        lines_added, conflicting, same = 0, [], 0
+        for ln in lines:
+            if ln.id not in kept:
+                kept[ln.id] = ln
+                lines_added += 1
+            elif kept[ln.id] != ln:
+                conflicting.append(ln.id)
+            else:
+                same += 1
+        ledger.lines = list(kept.values())
+        ledger.rejected = [r for r in ledger.rejected if r[0] not in {ln.id for ln in lines}]
+        known_rejected = {r[0]: r for r in ledger.rejected}
+        known_rejected.update({r[0]: r for r in rejected})
+        ledger.rejected = list(known_rejected.values())
+        return ImportResult(lines_added, same, tuple(conflicting), added, unchanged, tuple(changed_ids), ())

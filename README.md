@@ -108,7 +108,7 @@ The dev chat model is hosted (a Google AI Studio key in `.env`; `CHAT_MODEL=chat
 cp .env.example .env                                # then the keys it asks for
 make up                                             # Postgres, Redis, Qdrant, LiteLLM, Langfuse, ...
 # `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
-make finance-load TENANT=ecorp                      # replaces that tenant's ledger with the seeded month
+make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
 make finance-close ARGS=--dry-run                   # what the nightly close would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
 make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent

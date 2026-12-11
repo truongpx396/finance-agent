@@ -24,7 +24,12 @@ from app.core.reconciliation import (
     find_duplicate_invoices,
     reconcile,
 )
-from app.domains.finance.ports import PendingAction, action_store, ledger_store
+from app.domains.finance.ports import (
+    ImportResult,
+    PendingAction,
+    action_store,
+    ledger_store,
+)
 
 
 @dataclass(frozen=True)
@@ -78,6 +83,23 @@ def invoice_balances(result: PeriodResult) -> dict[str, tuple[str, Decimal]]:
     return {inv_id: (state[inv_id], owed[inv_id]) for inv_id in state}
 
 
+async def import_ledger(
+    tenant: str,
+    vendors: Mapping[str, Sequence[str]],
+    invoices: Sequence[Invoice],
+    lines: Sequence[BankLine],
+    rejected: Sequence[tuple[str, str, str]],
+) -> ImportResult:
+    """The way a real statement or ERP export comes in: it adds what is new and deletes nothing, so a rerun, or an export that overlaps the last one, adds nothing twice and an
+    open action never loses the row it points at. An alias already stored under one vendor and now offered under another is refused, as inside one batch (`VendorDirectory`)."""
+    store = ledger_store.get()
+    merged = {vendor: list(names) for vendor, names in (await store.vendor_names(tenant)).items()}
+    for vendor, names in vendors.items():
+        merged.setdefault(vendor, []).extend(name for name in names if name not in merged[vendor])
+    VendorDirectory(merged)
+    return await store.import_ledger(tenant, vendors, invoices, lines, rejected)
+
+
 async def load_ledger(
     tenant: str,
     vendors: Mapping[str, Sequence[str]],
@@ -85,7 +107,8 @@ async def load_ledger(
     lines: Sequence[BankLine],
     rejected: Sequence[tuple[str, str, str]],
 ) -> None:
-    """The loader's way in (a script today, an ERP integration later): the tenant's ledger is replaced whole, so a rerun leaves the same rows."""
+    """The development loader's way in: the tenant's ledger is replaced whole, so a rerun leaves the same rows. Refused while an open action points at a row the new ledger lacks
+    (`LedgerInUseError`); real data comes in through `import_ledger`."""
     VendorDirectory(vendors)  # an alias listed under two vendors is refused here, not found by a wrong match later
     await ledger_store.get().replace_ledger(tenant, vendors, invoices, lines, rejected)
 
