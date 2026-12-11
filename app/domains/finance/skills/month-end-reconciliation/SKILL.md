@@ -5,7 +5,7 @@ description: Work a month's bank reconciliation into a worklist for the accounta
 
 # Month-end reconciliation
 
-A worklist reports. It does not post, clear or hold anything.
+A worklist reports. It does not post, clear or hold anything on its own: a match or a hold is proposed only when the person asks for it after reading the worklist.
 
 1. Ask which period (first and last day) if the person did not say. Do not assume the current month.
 2. Call `reconciliation_summary` once for the period. Give the counts and the amount in unmatched and duplicate lines exactly as returned, and the number of rows excluded.

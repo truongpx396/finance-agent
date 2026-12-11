@@ -43,6 +43,8 @@ mail-watch:  ## Triage the shared mailbox and start a system run for what the te
 	python -m scripts.jobs.mail_watch $(ARGS)
 mail-review:  ## Start the weekly review of the team mailbox as a system run in ops (specs/033, Scenario B; the same service account as mail-watch): ARGS=--dry-run first
 	python -m scripts.jobs.mail_weekly_review $(ARGS)
+finance-close:  ## Start the nightly bank close as a system run in finance (docs/FINANCE_CLOSE.md; the same service account as mail-watch): ARGS="--dry-run" first, ARGS="--date 2026-11-30" for an earlier day
+	python -m scripts.jobs.finance_nightly_close $(ARGS)
 
 ##@ Channels
 

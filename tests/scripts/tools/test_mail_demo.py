@@ -25,7 +25,7 @@ def scenario(prefix: str) -> cat.Scenario:
 def ready(**overrides: object) -> Settings:
     """The API's settings once `make mail-demo-setup`'s lines are in `.env`."""
     values: dict[str, object] = {
-        "system_run_domains": "support,ops,sales", "system_run_roles": "system-runner", "shared_session_approver_roles": "team-approver,ops=ops-approver",
+        "system_run_domains": "support,ops,sales,finance", "system_run_roles": "system-runner", "shared_session_approver_roles": "team-approver,ops=ops-approver",
         "shared_session_reader_roles": "team-reader",
     }
     return Settings(_env_file=None, **(values | overrides))  # type: ignore[call-arg]  # pydantic-settings' own keyword, not a field
@@ -62,10 +62,10 @@ def test_the_lines_add_to_what_the_api_already_says_one_line_per_setting():
     )
 
     assert lines == {
-        "SYSTEM_RUN_DOMAINS": "support,ops,sales", "SYSTEM_RUN_ROLES": "ecorp-runner,system-runner",
+        "SYSTEM_RUN_DOMAINS": "support,finance,ops,sales", "SYSTEM_RUN_ROLES": "ecorp-runner,system-runner",
         "SHARED_SESSION_APPROVER_ROLES": "mail-approver,team-approver,ops=ops-approver",
     }, "a line that replaced the operator's value would take a role away from their own team"
-    assert len(problems) == 5
+    assert len(problems) == 6, "three domains missing from SYSTEM_RUN_DOMAINS (finance, ops, sales), the runner role, and two approver lines"
 
 
 def test_an_approver_of_one_domain_is_checked_in_that_domain_only():

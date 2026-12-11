@@ -35,6 +35,18 @@ Not yet run against a live model: the tool descriptions and the prompt are check
 
 An answer may state only figures a tool returned (pattern 180, `docs/GRAPH_PATTERNS.md`): `AgentManifest.numbers_from_tools` (finance sets it) turns on the `ungrounded_number` output check, which compares every number the answer states, by value, with this turn's tool results and the person's own message, sends an invented, summed, rounded or derived figure back, and replaces an answer that keeps doing it. Strict on the answer (not a list marker, citation, identifier or date), liberal on the sources. A value-level check: a wrong figure that equals another in the results passes.
 
+## Built: pending actions, the nightly close and vendor mail
+
+Pattern 181 (`docs/TOOL_PATTERNS.md`) has the reasoning and the gaps. In short:
+
+| Piece | Where | What it does |
+|---|---|---|
+| Pending actions | `postgres-init/40-finance-actions.sql`, `action_tools.py`, `usecases.py`, `store.py` | `post_match` and `hold_payment` each re-derive their claim from the rules, then record a row in `fin_pending_actions` once (the call id and a key built by code from the kind, the invoice and the line). Both wait for an approver and neither is auto-approvable. They record; nothing pays, posts or contacts anyone. `list_pending_actions` reads what is open. |
+| The nightly close | `scripts/jobs/finance_nightly_close.py`, `make finance-close`, `skills/nightly-close/` | A system run (specs/032) for `close-YYYY-MM-DD`, yesterday by default: the month so far, invoices entered twice, at most five holds proposed on later copies, one worklist. Asks for no autonomy. |
+| Vendor mail | `app/mailbox` (category `vendor_billing`), `postgres-init/41-...`, `skills/mail-vendor-bank-change/`, `scenarios/mail/` 13 | A vendor's change of bank details is routed to finance by `MAIL_ROUTES`. The watcher's checks run first (a lookalike with failed authentication is held back before any model reads it). The playbook holds the vendor's unsettled invoices and tells the controller to confirm by phone on the number already on file. No tool changes where a vendor is paid. |
+
+To run it on a development stack: add `finance` to `SYSTEM_RUN_DOMAINS` and a finance approver role, `make finance-load`, then `make finance-close ARGS=--dry-run`.
+
 ## What the score does and does not show
 
 The sample scores 1.00 precision and recall on every outcome. **That is a regression guard, not an accuracy claim**: the data was written by the same hand as the rules,
@@ -42,7 +54,9 @@ so it shows the rules still do what they were written to do. It says nothing abo
 reconciliation for one close and counts where the two disagree. Also not covered: one payment for several invoices *with no numbers in the memo*, an invoice split
 across several payments from different payers, currency conversion between invoice and payment, and fuzzy matching of memos (only vendor names are fuzzy).
 
-## Not built yet (in order)
+## Not built yet
 
-1. A pending-actions table with an idempotency key, so an approved match posts once and a retry posts nothing (Principle IV), and a hold on a likely duplicate before the payment run.
-2. The nightly close as a system run (`specs/032`), and vendor mail (bank-detail changes) through the mailbox watcher's fraud checks (`specs/033`).
+1. **Something that reads the table.** Nothing in this repository reads `fin_pending_actions`: a payment run that ignores it pays a held invoice, and no job posts a recorded match to an ERP. There is also no job or tool that lifts a hold.
+2. **A model's behaviour.** None of the finance prompts, tools or playbooks has been run against a live model (`make prompt-check`, `make eval`), and the classifier's choice of `vendor_billing` is scripted in the catalog replay, not measured.
+3. **A real ERP and bank feed.** The ledger is loaded from the seeded month by an operator script.
+4. **A pilot** that runs beside a team's manual reconciliation for one close and counts where the two disagree.

@@ -33,6 +33,7 @@ from app.ports.outbound import (
     web,
 )
 from app.ports.slot import Slot
+from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.mail import InMemoryMailStore
 from tests.fakes.sessions import InMemorySessionStore
@@ -396,6 +397,7 @@ class World:
         self.memories: list[dict[str, str]] = []
         self.effects: list[str] = []
         self.ledger = InMemoryLedgerStore.seeded(TENANT)  # the finance agent's bank lines and invoices: the seeded month, with the answers known
+        self.actions = InMemoryActionStore()  # the matches and holds a case records; none until it does
 
     def ports(self) -> dict[Slot[Any], object]:
         return {
@@ -407,6 +409,7 @@ class World:
             ops_ports.metrics_reader: _Metrics(self),
             sales_ports.lead_store: _Leads(self),
             finance_ports.ledger_store: self.ledger,
+            finance_ports.action_store: self.actions,
             web.web_search: _WebSearch(self),
             web.page_renderer: _Pages(self),
             notify.team_channel: _Channel(self),

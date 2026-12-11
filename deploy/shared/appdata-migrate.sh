@@ -37,7 +37,9 @@ for script in \
   36-team-notices.sql \
   37-chat-sessions-stopped.sql \
   38-answer-trails.sql \
-  39-finance-ledger.sql
+  39-finance-ledger.sql \
+  40-finance-actions.sql \
+  41-mail-category-vendor-billing.sql
 do
   echo "appdata-migrate: $script"
   psql -X -q -d postgres -v ON_ERROR_STOP=1 -f "${SCHEMA_DIR:-/postgres-init}/$script"

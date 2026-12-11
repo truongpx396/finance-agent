@@ -1,10 +1,8 @@
-"""Tools for the finance domain (app/domains/finance/domain.py): the close assistant's reads.
+"""Tools for the finance domain (app/domains/finance/domain.py): the close assistant's reads (its writes are `action_tools.py`).
 
 Four typed tools, none of which writes and none of which takes a query: a period or a vendor in, figures out. Every number in an answer is one of these tools' output, computed
 by `app/core/reconciliation.py` over the tenant's ledger (the model adds nothing up), and every output ends with a `Source:` line naming the tables, the period and the row
 counts, so an answer can say where it came from. Text a bank or a vendor wrote (a payer's name, a memo, the reason a row was refused) goes inside the untrusted frame.
-
-There is no write tool here yet: a match is proposed, never posted, and what a person must approve is a later change (docs/FINANCE_CLOSE.md).
 """
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -26,12 +24,15 @@ from app.domains.finance.usecases import (
     invoice_balances,
     reconcile_period,
 )
+from app.domains.shared.mail_tools import make_mail_tools
 from app.domains.shared.policy import ActionAllowlistPolicy
 
 MAX_WINDOW_DAYS = 366
 MAX_LISTED = 25
 
-FINANCE_POLICY = ActionAllowlistPolicy(frozenset({"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position"}))
+FINANCE_POLICY = ActionAllowlistPolicy(
+    frozenset({"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position", "post_match", "hold_payment", "list_pending_actions", "read_mail", "count_similar_mail"})
+)
 
 
 def ctx_or_refuse(config: RunnableConfig | None, action: str) -> SecurityCtx | None:
@@ -252,6 +253,9 @@ async def vendor_position(vendor: str, config: RunnableConfig) -> str:
     return await arun_with_timeout(_vendor_position_impl, vendor, ctx)
 
 
-TOOLS = [reconciliation_summary, list_exceptions, find_duplicate_payments, vendor_position]
+# The two read-only tools a mail run reads its item with (specs/033, app/domains/shared/mail_tools.py); the playbook `mail-vendor-bank-change` uses them.
+_MAIL_TOOLS = make_mail_tools(FINANCE_POLICY, "finance")
+
+TOOLS = [reconciliation_summary, list_exceptions, find_duplicate_payments, vendor_position, *_MAIL_TOOLS]
 
 TOOL_CAPABILITIES = {t.name: "read_only" for t in TOOLS}

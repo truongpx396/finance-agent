@@ -1,13 +1,19 @@
 """The finance module's published use cases: what the tools and, from outside the module, the loader and the nightly run call.
 
 `reconcile_period` is the one place the ledger and the pure rules (`app/core/reconciliation.py`) meet: it reads the tenant's ledger through the port and decides every
-line up to the period's end, because a payment's meaning depends on the ones before it, and reports the ones inside the period. Nothing here writes.
+line up to the period's end, because a payment's meaning depends on the ones before it, and reports the ones inside the period. It writes nothing.
+
+`post_match` and `hold_payment` are the only writes, and they record, they do not execute: each re-derives the claim from the same rules before it writes (the model names an
+invoice and a line; what the rules did with them, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
+key is built here from the kind, the invoice and the line, so the same decision lands once however many times it is proposed (Principle IV).
 """
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from enum import StrEnum
+from typing import Literal
 
 from app.core.reconciliation import (
     BankLine,
@@ -18,7 +24,7 @@ from app.core.reconciliation import (
     find_duplicate_invoices,
     reconcile,
 )
-from app.domains.finance.ports import ledger_store
+from app.domains.finance.ports import PendingAction, action_store, ledger_store
 
 
 @dataclass(frozen=True)
@@ -82,3 +88,83 @@ async def load_ledger(
     """The loader's way in (a script today, an ERP integration later): the tenant's ledger is replaced whole, so a rerun leaves the same rows."""
     VendorDirectory(vendors)  # an alias listed under two vendors is refused here, not found by a wrong match later
     await ledger_store.get().replace_ledger(tenant, vendors, invoices, lines, rejected)
+
+
+class ActionKind(StrEnum):
+    POST_MATCH = "post_match"
+    HOLD_PAYMENT = "hold_payment"
+
+
+HOLD_REASONS = ("likely_duplicate", "bank_details_changed")
+
+
+@dataclass(frozen=True)
+class ActionOutcome:
+    status: Literal["recorded", "already_recorded", "refused"]
+    why: str = ""  # a refusal's reason, in words a person can act on; never text copied from a bank row
+    action_id: int | None = None
+    invoice: Invoice | None = None
+    amount: Decimal | None = None  # what the action covers, from the ledger, never from the model
+
+
+def idempotency_key(kind: str, invoice_id: str, bank_line_id: str | None = None) -> str:
+    """A hold is one per invoice whatever its reason; a match is one per invoice and line."""
+    return f"{kind}:{invoice_id}:{bank_line_id or '-'}"
+
+
+def _refused(why: str) -> ActionOutcome:
+    return ActionOutcome("refused", why=why)
+
+
+async def _record(
+    tenant: str, principal: str, kind: ActionKind, invoice: Invoice, bank_line_id: str | None, reason: str, amount: Decimal, tool_call_id: str
+) -> ActionOutcome:
+    key = idempotency_key(kind.value, invoice.id, bank_line_id)
+    action_id, created = await action_store.get().record_action(
+        tenant, principal, kind.value, invoice.id, bank_line_id, reason, amount, invoice.currency, key, tool_call_id
+    )
+    return ActionOutcome("recorded" if created else "already_recorded", action_id=action_id, invoice=invoice, amount=amount)
+
+
+async def post_match(tenant: str, principal: str, invoice_id: str, bank_line_id: str, tool_call_id: str) -> ActionOutcome:
+    """Records that a bank line settles an invoice, when the rules decided exactly that. A part-payment, a duplicate and an unplaced line are a person's to resolve, not to post."""
+    today = datetime.now(UTC).date()
+    result = await reconcile_period(tenant, today, today)
+    invoice = next((i for i in result.invoices if i.id == invoice_id), None)
+    if invoice is None:
+        return _refused(f"There is no invoice {invoice_id} in this tenant's ledger.")
+    decision = next((d for d in result.all_decisions if d.line_id == bank_line_id), None)
+    if decision is None:
+        return _refused(f"There is no bank line {bank_line_id} in this tenant's ledger.")
+    if invoice_id not in decision.invoice_ids:
+        return _refused(f"The rules did not pair bank line {bank_line_id} with invoice {invoice_id}.")
+    if decision.outcome not in (Outcome.MATCHED, Outcome.FEE_NETTED):
+        return _refused(f"The rules placed bank line {bank_line_id} as {decision.outcome.value}, which is not a match to post; a person resolves it.")
+    return await _record(tenant, principal, ActionKind.POST_MATCH, invoice, bank_line_id, decision.outcome.value, invoice.amount, tool_call_id)
+
+
+async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str, tool_call_id: str) -> ActionOutcome:
+    """Records that an invoice must not be paid yet. A hold only blocks. `likely_duplicate` needs the rules to see the invoice as a later copy of another; the lowest-numbered
+    entry of a group is the original and is never held for that reason."""
+    if reason not in HOLD_REASONS:
+        return _refused(f"A hold's reason is one of {', '.join(HOLD_REASONS)}.")
+    today = datetime.now(UTC).date()
+    result = await reconcile_period(tenant, today, today)
+    invoice = next((i for i in result.invoices if i.id == invoice_id), None)
+    if invoice is None:
+        return _refused(f"There is no invoice {invoice_id} in this tenant's ledger.")
+    state, owed = invoice_balances(result)[invoice_id]
+    if state == "settled":
+        return _refused(f"Invoice {invoice_id} is already settled, so a hold would block nothing; if it was paid twice, find_duplicate_payments shows it.")
+    if reason == "likely_duplicate":
+        group = next((g for g in result.duplicate_invoices() if any(i.id == invoice_id for i in g)), None)
+        if group is None:
+            return _refused(f"The rules do not see invoice {invoice_id} as a copy of another invoice.")
+        if group[0].id == invoice_id:
+            return _refused(f"Invoice {invoice_id} is the original of its group; hold the later copies: {', '.join(i.id for i in group[1:])}.")
+    return await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, None, reason, owed, tool_call_id)
+
+
+async def open_actions(tenant: str, kind: str | None = None) -> list[PendingAction]:
+    """The open ones, oldest first; `kind` narrows to one kind."""
+    return await action_store.get().open_actions(tenant, kind)

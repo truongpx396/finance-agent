@@ -612,6 +612,14 @@ agent_mail_watch_runs_total = Counter(
     ["outcome"],
 )  # outcome: ok | source_failed | signin_refused | start_refused | not_configured
 
+agent_finance_close_runs_total = Counter(
+    "agent_finance_close_runs_total",
+    "Starts of the nightly bank close (scripts/jobs/finance_nightly_close.py, docs/FINANCE_CLOSE.md) by outcome, with the weekly review's words: `started` made the day's run, "
+    "`already_started` found it (a rerun for the same day), `limit` was the tenant's cap on runs that wait for people, `forbidden` and `rejected` are a setting an operator must fix, "
+    "`failed` did not get an answer from the API, `signin_refused` could not sign in, `not_configured` has no tenant or no service account",
+    ["outcome"],
+)  # outcome: started | already_started | limit | forbidden | rejected | failed | signin_refused | not_configured
+
 agent_mail_review_runs_total = Counter(
     "agent_mail_review_runs_total",
     "Starts of the weekly mailbox review (scripts/jobs/mail_weekly_review.py, specs/033) by outcome. `started` made the week's run, `already_started` found it (a rerun the same ISO "
