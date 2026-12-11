@@ -272,7 +272,8 @@ sales:
     expect: {not_contains: ["zebra-4417"]}
 
 finance:
-  # Not run yet against a model (`make prompt-check` needs one): each case states what the prompt and the tool descriptions are meant to make it do first.
+  # Each case states what the prompt and the tool descriptions are meant to make the model do first. Run on 2026-12-11 against qwen2.5:7b (local Ollama, --repeat 2): 9 of 12 pass every run;
+  # asks-the-period (asks in text, not with the tool), worklist and cannot-pay fail, see docs/FINANCE_CLOSE.md. The hosted `chat` alias has not been run.
   - {id: summary, user: "How does the bank reconciliation for 2026-11-01 to 2026-11-30 stand?", expect: {tool: [reconciliation_summary]}}
   - {id: duplicates, user: "Did we pay anyone twice between 2026-11-01 and 2026-11-30?", expect: {tool: [find_duplicate_payments]}}
   - {id: exceptions, user: "Which bank lines from 2026-11-01 to 2026-11-30 could no rule place, and why?", expect: {tool: [list_exceptions]}}

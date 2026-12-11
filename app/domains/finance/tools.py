@@ -58,8 +58,8 @@ def source_line(result: PeriodResult) -> str:
 
 
 class _PeriodFields(BaseModel):
-    start: str = Field(..., description="First day of the period, as YYYY-MM-DD.")
-    end: str = Field(..., description=f"Last day of the period (included), as YYYY-MM-DD, at most {MAX_WINDOW_DAYS} days after start.")
+    start: str = Field(..., description="First day of the period, as YYYY-MM-DD, exactly as the person gave it. Never choose a period yourself: if the person named none, call ask_clarification first.")
+    end: str = Field(..., description=f"Last day of the period (included), as YYYY-MM-DD, as the person gave it, at most {MAX_WINDOW_DAYS} days after start.")
 
     @field_validator("start", "end")
     @classmethod
@@ -109,7 +109,8 @@ async def _reconciliation_summary_impl(start: str, end: str, ctx: SecurityCtx) -
 @tool(args_schema=PeriodArgs)
 async def reconciliation_summary(start: str, end: str, config: RunnableConfig) -> str:
     """The counts for a period: how many bank lines matched an invoice, were part-payments, had a fee netted off, were paid twice or could not be placed, the amount in
-    the last two, the rows the loader could not read and the invoices entered twice. Start here for any question about how the close or a period stands."""
+    the last two, the rows the loader could not read and the invoices entered twice. Counts only, never the lines themselves: use it for how a period stands as a whole, and
+    list_exceptions for which lines need a person and why."""
     ctx = ctx_or_refuse(config, "reconciliation_summary")
     if ctx is None:
         return NO_CTX_REFUSAL
@@ -160,7 +161,7 @@ async def _list_exceptions_impl(start: str, end: str, kind: ExceptionKind, ctx: 
 
 @tool(args_schema=ListExceptionsArgs)
 async def list_exceptions(start: str, end: str, config: RunnableConfig, kind: ExceptionKind | None = None) -> str:
-    """The bank lines a person should look at in a period, each with its date, amount, payer, memo, what the rules decided and the sentence that says why. Use
+    """The bank lines a person should look at in a period, each with its date, amount, payer, memo, what the rules decided and the sentence that says why. Use it for "which lines could no rule place" and "what needs review". Use
     `kind` to narrow to unmatched, duplicate, partial or fee_netted lines. At most 25 are listed; the count says how many there are."""
     ctx = ctx_or_refuse(config, "list_exceptions")
     if ctx is None:
