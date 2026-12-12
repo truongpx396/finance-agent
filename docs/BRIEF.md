@@ -54,7 +54,7 @@ An answer may state only figures a tool returned. Every write waits for an appro
 
 ## Assumptions and limitations
 
-- **Accuracy is not proven.** The 1.00 on the seeded month and the made-up year is a regression guard, not an accuracy claim: one author wrote the data and the rules. No customer's file has been read; the readers have run on 22 sample files other people wrote (65 of 79 statements foot, the rest are inconsistent in themselves).
+- **Accuracy is not proven.** The 1.00 on the seeded month and the made-up year is a regression guard, not an accuracy claim: one author wrote the data and the rules. No customer's file has been read; the readers have run on 22 sample files other people wrote (65 of 79 statements foot, the rest are inconsistent in themselves) and the CSV reader on 31 public bank exports (24 read in full; the US column names matched).
 - **No live connections yet.** There is no bank feed or QuickBooks link: a person hands over statement files, and an operator script loads the invoices. QuickBooks gives apps no access to its unmatched bank lines, so those come from files or a bank-data provider.
 - **Nothing yet stops a payment by itself.** Holds and the payment screen are a file and an exit code a payment run must read; nothing wires them in. A release rests on the approver's word: checking who owns a new account is not built.
 - **Some lines still go to a person:** a payment for several invoices the memo does not name in full, and an invoice paid in another currency (nothing is converted).
