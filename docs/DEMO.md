@@ -105,7 +105,7 @@ Change one amount in a copy (`D480,00` to `D470,00`) and the whole file is refus
 german-tampered.sta: main (2 lines, 2026-10-31 to 2026-11-30, 2500.00 to 3520.00 EUR): DOES NOT FOOT: opening 2500.00 plus the lines' movement 1030.00 is 3530.00, but the statement closes at 3520.00: 10.00 less than the lines explain, so a line is missing or wrong
 ```
 
-The files in `scenarios/statements/` are invented, in the layouts banks publish. **No real bank's file has been read.** The one-year test is what a pilot would run on a client's own year, with the bookkeeper's own answers; here it runs on a made-up year of 24 files in four layouts:
+The files in `scenarios/statements/` are invented, in the layouts banks publish. The readers have also been run, by hand, on 22 sample files other people wrote (a parser project's test suite and four ERP projects: ABN AMRO, ING, Rabobank, Citi, Sberbank, a German SEPA export and more): 79 statements, 65 foot, and each of the 14 that do not is inconsistent in the file itself (pattern 191). That run found six reader gaps, all fixed. **No customer's file, and no real bank CSV, has been read.** The one-year test is what a pilot would run on a client's own year, with the bookkeeper's own answers; here it runs on a made-up year of 24 files in four layouts:
 
 ```bash
 make finance-year ARGS=--synthetic
@@ -134,7 +134,7 @@ The figure that counts is the clean matches the people agree with; one wrong cle
 
 ## Known limits
 
-- **Data and connections:** the data is synthetic and no real bank's file has been read. There is no bank feed or QuickBooks connection: a person hands over statement files.
+- **Data and connections:** the data is synthetic and no customer's file has been read. There is no bank feed or QuickBooks connection: a person hands over statement files.
 - **Holds and the screen:** a hold is a file, and the payment screen an exit code, that nothing in a payment run reads yet; a release rests on the approver's word.
 - **Left for a person:** a payment for several invoices the memo does not name in full, and an invoice paid in another currency (nothing is converted).
 - **Model testing:** only the model's first decision has been tested, on a small local model; no model has been run on the payment screen. The full list is in [BRIEF.md](BRIEF.md).
