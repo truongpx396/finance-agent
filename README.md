@@ -40,6 +40,9 @@ make web-build && make serve                     # http://localhost:8000, pick t
 # 3. A bank statement must foot, and a year of them is scored. Needs only Python 3.13.
 python -m scripts.tools.finance_statement --check scenarios/statements/german-mt940.sta   # foots, or says how far off it is
 make finance-year ARGS=--synthetic               # 24 statement files, 322 lines, scored against known answers
+
+# 4. The ERP's bills are read one row per bill and nothing is guessed. Needs only Python 3.13.
+make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-us.csv --format us --currency USD"   # 4 invoices, 1 credit note, 1 row it will not read, 3 left out
 ```
 
 Ask: *Did we pay anyone twice between 2026-11-01 and 2026-11-30?* · *How is the reconciliation looking?* · *Hold the second copy of the invoice entered twice.*
