@@ -1,4 +1,4 @@
-"""How a person is told about the finance domain's tools (`ToolDisplay`, specs/025). The four reads and `list_pending_actions` have no approval card; `post_match`, `hold_payment` and
+"""How a person is told about the finance domain's tools (`ToolDisplay`, specs/025). The four reads and `list_pending_actions` have no approval card; `hold_payment` and
 `release_hold` do, and say that they only record: nothing is paid, posted or sent by any of them. A release says what it allows, because that is the one that lets money go."""
 from collections.abc import Mapping
 from typing import Any
@@ -16,28 +16,13 @@ def _period(args: Mapping[str, Any]) -> str | None:
     return "the open close period" if "start" in args else None  # the call was made and named no days; an empty `args` is a call not yet read
 
 
-def _pair(args: Mapping[str, Any]) -> str | None:
-    return f"{args['bank_line_id']} -> {args['invoice_id']}" if args.get("invoice_id") and args.get("bank_line_id") else None
-
-
 TOOL_DISPLAY: dict[str, ToolDisplay] = {
     "reconciliation_summary": ToolDisplay("Summarise a period's reconciliation", subject=_period),
     "list_exceptions": ToolDisplay("List the lines a person should look at", subject=_period),
     "find_duplicate_payments": ToolDisplay("Look for payments made twice", subject=_period),
     "vendor_position": ToolDisplay("Check one vendor's invoices", subject=about("vendor")),
-    "list_pending_actions": ToolDisplay("List the matches and holds waiting to be carried out"),
-    "post_match": ToolDisplay(
-        "Record a match for the books",
-        describe=lambda args: Effect(
-            f"Records that bank line {arg(args, 'bank_line_id')} settles invoice {arg(args, 'invoice_id')}, if the reconciliation rules matched that pair. Nothing is posted to the ERP by this call.",
-            target=_QUEUE,
-            visible_to=_TEAM,
-            fields=(("Invoice", arg(args, "invoice_id")), ("Bank line", arg(args, "bank_line_id"))),
-        ),
-        summarize=matched(r"^Recorded pending action #(\d+)", "Match recorded as pending action #{}"),
-        subject=_pair,
-        claims=(r"\b(?:posted|recorded)\s+(?:the\s+|that\s+)?match(?:es)?\b", r"\bmatch(?:es)?\s+(?:was\s+|were\s+|has been\s+|have been\s+)?(?:posted|recorded)\b"),
-    ),
+    "screen_payment_batch": ToolDisplay("Screen a payment batch before it goes to the bank", subject=about("batch_id")),
+    "list_pending_actions": ToolDisplay("List the holds waiting for the payment run"),
     "hold_payment": ToolDisplay(
         "Hold an invoice's payment",
         describe=lambda args: Effect(

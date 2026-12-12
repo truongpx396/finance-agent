@@ -3,13 +3,12 @@
 `reconcile_period` is the one place the ledger and the pure rules (`app/core/reconciliation.py`) meet: it reads the tenant's ledger through the port and decides every
 line up to the period's end, because a payment's meaning depends on the ones before it, and reports the ones inside the period. It writes nothing.
 
-`post_match`, `hold_payment` and `release_hold` are the agent's writes, and they record, they do not execute: each re-derives the claim from the same rules before it writes (the model
-names an invoice and a line; what the rules did with them, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
-key is built here from the kind, the invoice and the line, so the same decision lands once however many times it is proposed (Principle IV).
+`hold_payment` and `release_hold` are the agent's writes, and they record, they do not execute: each re-derives the claim from the same rules before it writes (the model
+names an invoice; what the rules did with it, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
+key is built here from the kind and the invoice, so the same decision lands once however many times it is proposed (Principle IV).
 
 `resolve_period` is how a choice leaves the model: the period a figure is given for is the one the person named, checked against what the ledger holds, or else the tenant's open close
-period, worked out here from the signed-off months. The model never picks a year. The two exports (`holds_csv`, `journal_csv`) are what the payment run and the ERP read; `complete_matches`
-is a person telling the app the ERP took a journal.
+period, worked out here from the signed-off months. The model never picks a year. The holds export (`holds_csv`) is what the payment run reads.
 """
 import re
 from collections import defaultdict
@@ -29,6 +28,7 @@ from app.core.reconciliation import (
     Outcome,
     VendorDirectory,
     find_duplicate_invoices,
+    invoice_states,
     reconcile,
 )
 from app.core.statements import (
@@ -41,7 +41,7 @@ from app.core.statements import (
     statement_refusal,
 )
 from app.core.system_runs import valid_ref
-from app.domains.finance.export import HoldRow, JournalRow, holds_csv, journal_csv
+from app.domains.finance.export import HoldRow, holds_csv
 from app.domains.finance.ports import (
     ImportResult,
     PendingAction,
@@ -50,6 +50,32 @@ from app.domains.finance.ports import (
     StatementRefusedError,
     action_store,
     ledger_store,
+)
+from app.domains.finance.screen_report import (
+    notice_text as notice_text,  # published with the screen's use cases: what a job tells the team
+)
+from app.domains.finance.screen_report import report as report
+from app.domains.finance.screening import (
+    import_vendor_accounts as import_vendor_accounts,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import list_accounts as list_accounts
+from app.domains.finance.screening import (
+    record_paid as record_paid,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    screen_file as screen_file,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    screen_lines as screen_lines,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    screen_stored as screen_stored,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    submit_batch as submit_batch,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    verify_vendor_account as verify_vendor_account,  # the payment-batch screen (pattern 190), published here with the other use cases
 )
 from app.ports.outbound import mail
 
@@ -93,17 +119,8 @@ def amount_by_currency(result: PeriodResult, decisions: Sequence[Decision]) -> d
 
 
 def invoice_balances(result: PeriodResult) -> dict[str, tuple[str, Decimal]]:
-    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end. A credit note is not here: it is not owed, and nothing is paid against it."""
-    payable = [inv for inv in result.invoices if inv.kind is InvoiceKind.INVOICE]
-    owed = {inv.id: (inv.amount) for inv in payable}
-    state = {inv.id: "open" for inv in payable}
-    for d in result.all_decisions:
-        for invoice_id in d.invoice_ids:
-            if d.outcome in (Outcome.MATCHED, Outcome.FEE_NETTED):
-                state[invoice_id], owed[invoice_id] = "settled", Decimal(0)
-            elif d.outcome is Outcome.PARTIAL and d.residual is not None:
-                state[invoice_id], owed[invoice_id] = "partial", d.residual
-    return {inv_id: (state[inv_id], owed[inv_id]) for inv_id in state}
+    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end."""
+    return invoice_states(result.all_decisions, result.invoices)
 
 
 async def import_ledger(
@@ -206,7 +223,6 @@ async def load_ledger(
 
 
 class ActionKind(StrEnum):
-    POST_MATCH = "post_match"
     HOLD_PAYMENT = "hold_payment"
 
 
@@ -223,7 +239,7 @@ class ActionOutcome:
 
 
 def idempotency_key(kind: str, invoice_id: str, bank_line_id: str | None = None) -> str:
-    """A hold is one per invoice whatever its reason; a match is one per invoice and line."""
+    """A hold is one per invoice whatever its reason."""
     return f"{kind}:{invoice_id}:{bank_line_id or '-'}"
 
 
@@ -247,27 +263,6 @@ async def _record(
         tenant, principal, kind.value, invoice.id, bank_line_id, reason, amount, invoice.currency, key, tool_call_id, evidence
     )
     return ActionOutcome("recorded" if created else "already_recorded", action_id=action_id, invoice=invoice, amount=amount)
-
-
-async def post_match(tenant: str, principal: str, invoice_id: str, bank_line_id: str, tool_call_id: str) -> ActionOutcome:
-    """Records that a bank line settles an invoice, when the rules decided exactly that. A part-payment, a duplicate and an unplaced line are a person's to resolve, not to post."""
-    today = datetime.now(UTC).date()
-    result = await reconcile_period(tenant, today, today)
-    invoice = next((i for i in result.invoices if i.id == invoice_id), None)
-    if invoice is None:
-        return _refused(f"There is no invoice {invoice_id} in this tenant's ledger.")
-    decision = next((d for d in result.all_decisions if d.line_id == bank_line_id), None)
-    if decision is None:
-        return _refused(f"There is no bank line {bank_line_id} in this tenant's ledger.")
-    if invoice_id not in decision.invoice_ids:
-        return _refused(f"The rules did not pair bank line {bank_line_id} with invoice {invoice_id}.")
-    if decision.outcome not in (Outcome.MATCHED, Outcome.FEE_NETTED):
-        return _refused(f"The rules placed bank line {bank_line_id} as {decision.outcome.value}, which is not a match to post; a person resolves it.")
-    month = period_of(result.lines[bank_line_id].posted)
-    state = (await ledger_store.get().period_states(tenant)).get(month, PeriodState.OPEN.value)
-    if state != PeriodState.OPEN.value:
-        return _refused(f"Bank line {bank_line_id} is dated in {month}, which is {state}: a signed-off month does not change, so nothing is posted to it.")
-    return await _record(tenant, principal, ActionKind.POST_MATCH, invoice, bank_line_id, decision.outcome.value, invoice.amount, tool_call_id)
 
 
 async def _bank_change_evidence(tenant: str, mail_id: str | None) -> tuple[str | None, str | None]:
@@ -383,35 +378,3 @@ async def holds_export(tenant: str) -> str:
         inv = by_id.get(a.invoice_id)
         rows.append(HoldRow(a.id, a.invoice_id, inv.number if inv else "", inv.vendor if inv else "", a.amount, a.currency, a.reason, a.evidence, a.proposed_by, a.created_at))
     return holds_csv(rows)
-
-
-async def journal_export(tenant: str) -> tuple[str, list[tuple[int, str]]]:
-    """`(csv, withheld)`: the recorded matches an ERP can import as one journal, and the ones left out with why. A match is recorded when the rules said so; the ledger can move after
-    that (a re-imported invoice, a line the rules now read differently), so each is checked against the rules again and one that no longer holds is withheld, never exported. Building
-    the file marks nothing done: `complete_matches` does that once a person has seen the ERP take it."""
-    today = datetime.now(UTC).date()
-    result = await reconcile_period(tenant, today, today)
-    invoices = {inv.id: inv for inv in result.invoices}
-    decisions = {d.line_id: d for d in result.all_decisions}
-    rows: list[JournalRow] = []
-    withheld: list[tuple[int, str]] = []
-    for a in await open_actions(tenant, ActionKind.POST_MATCH.value):
-        inv, line, decision = invoices.get(a.invoice_id), result.lines.get(a.bank_line_id or ""), decisions.get(a.bank_line_id or "")
-        if inv is None:
-            withheld.append((a.id, f"invoice {a.invoice_id} is no longer in the ledger"))
-        elif line is None or decision is None:
-            withheld.append((a.id, f"bank line {a.bank_line_id} is no longer in the ledger"))
-        elif a.invoice_id not in decision.invoice_ids or decision.outcome not in (Outcome.MATCHED, Outcome.FEE_NETTED):
-            withheld.append((a.id, f"the rules now place bank line {line.id} as {decision.outcome.value}, not as settling invoice {inv.id}"))
-        else:
-            rows.append(JournalRow(a.id, inv.id, inv.number, inv.vendor, line.id, line.posted, line.account, line.amount, inv.amount, inv.currency, decision.outcome.value, a.proposed_by, a.created_at))
-    return journal_csv(rows), withheld
-
-
-async def complete_matches(tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
-    """A person's word that the ERP took these matches: they become `done`, with the ERP's own reference for the batch and who said so. Returns the ids that changed; an id already done,
-    not a match, or another tenant's is left alone and absent from the answer."""
-    ref, completed_by = ref.strip(), completed_by.strip()
-    if not ref or not completed_by:
-        raise ValueError("completing a match records the ERP's reference and who is saying so")
-    return await action_store.get().complete_actions(tenant, list(ids), completed_by, ref)

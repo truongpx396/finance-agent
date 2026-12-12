@@ -1,6 +1,5 @@
 """Closing the loop on actions: a hold can be lifted, the payment run can read the open holds, the recorded matches leave as a journal, and the model no longer chooses the period or
 the reason for a bank-details hold. Over the in-memory fakes; the SQL is `tests/integration/test_finance_ledger_real_postgres.py` and `test_store_actions.py` (statement shape)."""
-import dataclasses
 from datetime import date
 from decimal import Decimal
 
@@ -103,7 +102,7 @@ async def test_a_bank_details_hold_names_the_vendors_email_and_keeps_it_as_evide
 
     assert out.status == "recorded"
     assert actions.rows[0][1].evidence == "mail:VB-1"
-    assert "(mail:VB-1)" in await _list_pending_impl("hold_payment", CTX)
+    assert "(mail:VB-1)" in await _list_pending_impl(CTX)
 
 
 @pytest.mark.parametrize(
@@ -134,7 +133,7 @@ async def test_another_tenants_email_does_not_back_a_hold(ledger, actions, mailb
 async def test_a_duplicate_hold_needs_no_email_and_the_tool_passes_the_reference_through(ledger, actions, mailbox):
     plain = await _hold_payment_impl("ERP-115", "likely_duplicate", None, CTX, "call-1")
     with_mail = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CTX, "call-2")
-    without = await _hold_payment_impl("ERP-106", "bank_details_changed", None, CTX, "call-3")
+    without = await _hold_payment_impl("ERP-108", "bank_details_changed", None, CTX, "call-3")
 
     assert plain.startswith("Recorded pending action #1") and with_mail.startswith("Recorded pending action #2")
     assert without.startswith("Not recorded:") and "mail_id" in without
@@ -153,9 +152,9 @@ async def test_a_person_who_proposes_more_holds_than_the_cap_in_a_day_is_refused
     monkeypatch.setattr(settings, "finance_max_holds_per_day", 2)
     first = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
     second = await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-2")
-    third = await usecases.hold_payment("ecorp", "controller", "ERP-106", "bank_details_changed", "call-3", "VB-1")
+    third = await usecases.hold_payment("ecorp", "controller", "ERP-108", "bank_details_changed", "call-3", "VB-1")
     replay = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-4", "VB-1")
-    other = await usecases.hold_payment("ecorp", "someone-else", "ERP-106", "bank_details_changed", "call-5", "VB-1")
+    other = await usecases.hold_payment("ecorp", "someone-else", "ERP-108", "bank_details_changed", "call-5", "VB-1")
 
     assert (first.status, second.status) == ("recorded", "recorded")
     assert third.status == "refused" and "limit is 2" in third.why and "FINANCE_MAX_HOLDS_PER_DAY" in third.why
@@ -168,7 +167,7 @@ async def test_a_released_hold_still_counts_toward_the_cap(ledger, actions, mail
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
     await usecases.release_hold("ecorp", "controller", "ERP-9", "the vendor confirmed it")
 
-    again = await usecases.hold_payment("ecorp", "controller", "ERP-106", "bank_details_changed", "call-2", "VB-1")
+    again = await usecases.hold_payment("ecorp", "controller", "ERP-108", "bank_details_changed", "call-2", "VB-1")
 
     assert again.status == "refused", "otherwise hold, release, hold, release would get round it"
 
@@ -210,14 +209,6 @@ async def test_there_is_nothing_to_release_on_an_invoice_with_no_open_hold_or_in
     assert other_tenant.status == "refused" and first.status == "released" and twice.status == "refused"
 
 
-async def test_a_post_match_is_not_a_hold_and_cannot_be_released(ledger, actions):
-    await usecases.post_match("ecorp", "controller", "ERP-20", "A0018", "call-1")
-
-    out = await usecases.release_hold("ecorp", "approver", "ERP-20", "reason")
-
-    assert out.status == "refused" and [a.kind for a in await usecases.open_actions("ecorp")] == ["post_match"]
-
-
 async def test_the_release_tool_says_what_it_allowed_and_what_it_did_not_do(ledger, actions):
     await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-1")
 
@@ -250,49 +241,3 @@ async def test_the_open_holds_are_a_file_the_payment_run_can_read(ledger, action
     assert len(lines) == 2 and lines[1].startswith("ERP-9,") and ",bank_details_changed,mail:VB-1,controller,2," in lines[1]
     assert await usecases.holds_export("someone-else") == lines[0] + "\n"
 
-
-async def test_a_recorded_match_leaves_as_a_journal_row_and_exporting_marks_nothing_done(ledger, actions):
-    await usecases.post_match("ecorp", "controller", "ERP-20", "A0018", "call-1")
-    await usecases.post_match("ecorp", "controller", "ERP-102", "A0082", "call-2")  # a fee was netted off
-
-    text, withheld = await usecases.journal_export("ecorp")
-    again, _ = await usecases.journal_export("ecorp")
-
-    rows = [line.split(",") for line in text.splitlines()]
-    assert rows[0][:2] == ["action_id", "invoice_id"] and withheld == []
-    by_id = {r[1]: r for r in rows[1:]}
-    assert by_id["ERP-20"][0] == "1" and by_id["ERP-20"][4] == "A0018" and by_id["ERP-20"][9] == "0.00" and by_id["ERP-20"][11] == "matched"
-    assert by_id["ERP-102"][11] == "fee_netted" and Decimal(by_id["ERP-102"][9]) > 0, "the fee netted off is the difference between the invoice and what the bank paid"
-    assert again == text and [a.id for a in await usecases.open_actions("ecorp", "post_match")] == [1, 2], "an export changes nothing; a person says when the ERP took it"
-
-
-async def test_a_match_the_rules_no_longer_support_is_withheld_with_why_never_exported(ledger, actions):
-    await usecases.post_match("ecorp", "controller", "ERP-20", "A0018", "call-1")
-    await usecases.post_match("ecorp", "controller", "ERP-102", "A0082", "call-2")
-    changed = dataclasses.replace(next(i for i in await ledger.invoices("ecorp") if i.id == "ERP-20"), amount=Decimal("999.99"))
-    await usecases.import_ledger("ecorp", {}, [changed], [], [])  # the ERP now says the invoice is for another amount
-
-    text, withheld = await usecases.journal_export("ecorp")
-
-    assert [r.split(",")[1] for r in text.splitlines()[1:]] == ["ERP-102"]
-    assert [(i, why.startswith("the rules now place bank line A0018")) for i, why in withheld] == [(1, True)]
-
-
-async def test_a_person_telling_the_app_the_erp_took_a_journal_closes_those_matches_once(ledger, actions):
-    await usecases.post_match("ecorp", "controller", "ERP-20", "A0018", "call-1")
-    await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-2")
-
-    done = await usecases.complete_matches("ecorp", [1, 2], " finance ", " QBO-BATCH-7 ")
-    again = await usecases.complete_matches("ecorp", [1, 2], "finance", "QBO-BATCH-7")
-    foreign = await usecases.complete_matches("someone-else", [1], "finance", "x")
-
-    assert done == [1], "the hold is not a match, and is left open"
-    assert again == [] and foreign == []
-    assert actions.completed == {1: ("finance", "QBO-BATCH-7")}
-    assert [a.id for a in await usecases.open_actions("ecorp")] == [2] and (await usecases.journal_export("ecorp"))[0].count("\n") == 1
-
-
-@pytest.mark.parametrize(("who", "ref"), [("", "ref"), ("finance", "  "), ("  ", "")])
-async def test_completing_a_match_records_who_and_the_erps_reference(ledger, actions, who, ref):
-    with pytest.raises(ValueError, match="reference and who"):
-        await usecases.complete_matches("ecorp", [1], who, ref)

@@ -20,7 +20,7 @@ from tests.domains.finance.conftest import CONFIG, NOVEMBER
 
 
 def test_every_finance_tool_only_reads_and_the_manifest_offers_it():
-    assert {t.name for t in TOOLS} == {"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position", "read_mail", "count_similar_mail"}
+    assert {t.name for t in TOOLS} == {"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position", "screen_payment_batch", "read_mail", "count_similar_mail"}
     assert set(TOOL_CAPABILITIES.values()) == {"read_only"}
     assert {t.name for t in TOOLS} <= set(FINANCE_MANIFEST.allowed_tools)
     assert FINANCE_DOMAIN_PLUGIN.tool_capabilities()["skill_search"] == "read_only"
@@ -30,11 +30,11 @@ def test_every_finance_tool_only_reads_and_the_manifest_offers_it():
 async def test_the_summary_states_the_planted_counts_and_where_they_came_from(ledger):
     out = await reconciliation_summary.ainvoke(NOVEMBER, config=CONFIG)
 
-    assert "Bank lines in the period: 94: 85 matched, 1 partial, 2 fee_netted, 1 duplicate, 5 unmatched." in out
-    assert "3,210.00 SGD; 2,690.15 USD; 17,500,000 VND" in out
+    assert "Bank lines in the period: 102: 90 matched, 3 partial, 3 duplicate, 6 unmatched." in out
+    assert "6,110.00 EUR; 7,640.15 USD" in out
     assert "Invoices entered twice in the ERP: 1." in out
     assert "Rows excluded when the ledger was loaded: 2" in out
-    assert "Source: fin_bank_lines (94 lines up to 2026-11-30" in out
+    assert "Source: fin_bank_lines (102 lines up to 2026-11-30" in out
 
 
 async def test_every_tool_refuses_without_a_verified_context(ledger):
@@ -61,8 +61,8 @@ async def test_the_exceptions_say_why_and_a_person_is_asked_about_exactly_the_fl
     out = await list_exceptions.ainvoke(NOVEMBER, config=CONFIG)
 
     assert out.startswith("Period: 2026-11-01 to 2026-11-30 (")
-    assert "10 line(s) of kind review between 2026-11-01 and 2026-11-30." in out
-    assert "the memo names 2 invoices (106, 107)" in out
+    assert "13 line(s) of kind review between 2026-11-01 and 2026-11-30." in out
+    assert "the memo names 2 invoices (301, 302) whose open amounts add up to 3000.00 EUR, but 2900.00 was paid, 100.00 short" in out
     assert "was already settled by" in out
     assert "the payer is initech and it belongs to acme" in out  # a payment naming another vendor's invoice is not matched on the number alone
     assert out.count(OPEN_TAG) == 1
@@ -72,7 +72,7 @@ async def test_one_kind_can_be_asked_for_and_nothing_found_says_so(ledger):
     unmatched = await list_exceptions.ainvoke({**NOVEMBER, "kind": "unmatched"}, config=CONFIG)
     quiet_day = await list_exceptions.ainvoke({"start": "2026-11-11", "end": "2026-11-11"}, config=CONFIG)  # four lines that all matched
 
-    assert "5 line(s) of kind unmatched" in unmatched
+    assert "6 line(s) of kind unmatched" in unmatched
     assert "0 line(s) of kind review between 2026-11-11 and 2026-11-11." in quiet_day
     assert OPEN_TAG not in quiet_day
 
@@ -80,7 +80,7 @@ async def test_one_kind_can_be_asked_for_and_nothing_found_says_so(ledger):
 async def test_duplicate_payments_name_the_first_payment_and_the_amount_at_stake(ledger):
     out = await find_duplicate_payments.ainvoke(NOVEMBER, config=CONFIG)
 
-    assert "Paid twice between 2026-11-01 and 2026-11-30: 1 payment(s), 3,210.00 SGD that may be recoverable." in out
+    assert "Paid twice between 2026-11-01 and 2026-11-30: 3 payment(s), 3,210.00 EUR; 3,650.00 USD that may be recoverable." in out
     assert "already paid by " in out
     assert "Invoices entered twice in the ERP (whole ledger, not only the period): 1." in out
 

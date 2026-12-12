@@ -1,13 +1,14 @@
 """A finance ledger loaded with the seeded sample month, for the tests of the tools and the use cases."""
 import pytest
 
-from app.domains.finance.ports import action_store, ledger_store
+from app.domains.finance.ports import action_store, ledger_store, payment_screen_store
 from app.domains.finance.usecases import load_ledger
 from app.ports.outbound.mail import mail_store
 from scripts.tools.finance_load import load
 from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.mail import InMemoryMailStore
+from tests.fakes.payment_screen import InMemoryPaymentScreenStore
 
 CONFIG = {"configurable": {"ctx": {"tenant": "ecorp", "principal": "controller", "claims": {}}}}
 NOVEMBER = {"start": "2026-11-01", "end": "2026-11-30"}
@@ -41,3 +42,11 @@ def mailbox():
     fake.seed("ecorp", "CO-1", category="complaint")
     with mail_store.overriding(fake):
         yield fake
+
+
+@pytest.fixture
+def screen_store():
+    fake = InMemoryPaymentScreenStore()
+    with payment_screen_store.overriding(fake):
+        yield fake
+

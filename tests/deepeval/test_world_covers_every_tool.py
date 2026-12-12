@@ -64,10 +64,10 @@ _ARGS: dict[str, dict] = {
     "list_exceptions": {"start": "2026-11-01", "end": "2026-11-30", "kind": None},
     "find_duplicate_payments": {"start": "2026-11-01", "end": "2026-11-30"},
     "vendor_position": {"vendor": "Umbrella Logistics"},
-    "post_match": {"invoice_id": "ERP-20", "bank_line_id": "A0018"},
     "hold_payment": {"invoice_id": "ERP-115", "reason": "likely_duplicate"},
     "release_hold": {"invoice_id": "ERP-115", "why": "the vendor confirmed by phone that it is a different invoice"},
-    "list_pending_actions": {"kind": None},
+    "screen_payment_batch": {"batch_id": "0123456789ab"},
+    "list_pending_actions": {},
 }
 _PER_DOMAIN: dict[str, dict[str, dict]] = {
     "ecorp": {"use_skill": {"name": "onboarding-brief"}, "run_subagent": {"subagent_name": "researcher", "task": "t"}},

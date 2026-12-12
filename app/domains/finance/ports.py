@@ -11,6 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
+from app.core.payment_screen import BatchLine, KnownAccount
 from app.core.reconciliation import BankLine, Invoice
 from app.core.statements import Statement
 from app.ports.slot import Slot
@@ -110,7 +111,7 @@ ledger_store: Slot[LedgerStore] = Slot("ledger_store", LedgerStore)
 @dataclass(frozen=True)
 class PendingAction:
     id: int
-    kind: str  # post_match | hold_payment
+    kind: str  # hold_payment (rows of the retired post_match kind may still exist on an old volume)
     invoice_id: str
     bank_line_id: str | None
     reason: str
@@ -152,9 +153,40 @@ class ActionStore(Protocol):
         """How many holds `principal` proposed since `since`, released or not: what a runaway proposer is counted by."""
         ...
 
-    async def complete_actions(self, tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
-        """Marks posted matches `done` with the ERP's reference and returns the ids that were open; the others (done already, not a match, another tenant's) are left alone."""
-        ...
-
 
 action_store: Slot[ActionStore] = Slot("action_store", ActionStore)
+
+
+@dataclass(frozen=True)
+class StoredBatch:
+    id: str  # the digest of the lines (`payment_screen.batch_digest`)
+    submitted_by: str
+    submitted_at: datetime | None
+    lines: tuple[BatchLine, ...]
+    unread: tuple[tuple[str, str], ...]
+
+
+class PaymentScreenStore(Protocol):
+    """What the payment-batch screen reads and what a person keeps for it: the accounts each vendor is paid on, and the batches submitted for the team (postgres-init/45-finance-payment-screen.sql).
+
+    The screen itself writes nothing. These writes are a person's (an operator command), never a tool's: no agent tool changes where a vendor is paid."""
+
+    async def known_accounts(self, tenant: str) -> dict[str, list[KnownAccount]]: ...
+
+    async def import_accounts(self, tenant: str, rows: Sequence[tuple[str, str, date | None]]) -> int:
+        """`(vendor, normalized account, last paid day)` rows: adds an account the vendor does not have, and moves `last_paid` forward, never back. Returns how many accounts were new."""
+        ...
+
+    async def verify_account(self, tenant: str, vendor: str, account: str, verified_by: str, on: date) -> bool:
+        """A person confirmed this account with the vendor. Adds it when the vendor did not have it; True when it was new."""
+        ...
+
+    async def record_batch(self, tenant: str, batch: StoredBatch) -> bool:
+        """Keeps a submitted batch under its digest; the same file again is the same row. True when it was new."""
+        ...
+
+    async def batch(self, tenant: str, batch_id: str) -> StoredBatch | None: ...
+
+
+payment_screen_store: Slot[PaymentScreenStore] = Slot("payment_screen_store", PaymentScreenStore)
+

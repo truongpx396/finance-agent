@@ -40,7 +40,6 @@ SAMPLE_ARGS: dict[str, dict] = {
     "handoff_to_human": {"contact": "ada@example.com", "brief_summary": "wants a demo", "reason": "pricing"},
     "mark_lead_lost": {"contact": "ada@example.com", "reason": "went with a competitor"},
     "enrich_lead_from_website": {"contact": "ada@example.com", "url": "https://example.com"},
-    "post_match": {"invoice_id": "ERP-20", "bank_line_id": "A0018"},
     "hold_payment": {"invoice_id": "ERP-115", "reason": "likely_duplicate"},
     "release_hold": {"invoice_id": "ERP-115", "why": "the vendor confirmed by phone that it is a different invoice"},
     "run_command_in_sandbox": {"command": "echo hi"},

@@ -20,43 +20,43 @@ Repo: https://github.com/truongpx396/finance-agent · how to run the demo: READM
 
 ## Why I chose this problem
 
-[[YOUR REASON: your own connection to finance or bookkeeping work, in one or two sentences.]] The problem also fits an agent well:
-- The expensive mistakes sit between three places no one tool sees: the vendor's email, the books and the bank.
-- The arithmetic must be exact, which shows where a language model belongs and where it does not.
+[[YOUR REASON: your own connection to finance or bookkeeping work, in one or two sentences.]] It also fits an agent: the expensive mistakes sit between three places no one tool sees (the vendor's email, the books, the bank), and the arithmetic must be exact, which shows where a language model belongs and where it does not.
 
 ## What the agent does, and the rule behind it
 
 **The model never produces or changes a number. Plain code does, and anything the code cannot place goes to a person.**
 
 The agent:
-- Matches bank lines to invoices with readable rules. Each decision comes with one sentence that justifies it.
+- Matches bank lines to invoices with readable rules, one justifying sentence each. One payment for several invoices is settled only when the memo names them all and the amounts add up.
 - Flags invoices entered twice and payments made twice.
 - Turns a vendor's bank-change email into a payment hold that a person must release.
+- Screens a payment file before it goes to the bank: a held or paid invoice, a bad IBAN, a changed account.
+- Reads statement files (MT940, camt.053, CSV); one is imported only if its lines add up to the closing balance to the cent.
 - Answers questions about the month.
 
 An answer may state only figures a tool returned. Every write waits for an approver, and none pays, posts or contacts anyone.
 
-**The data has real problems, and the agent handles each:** two banks in different formats; rows it cannot read (a missing amount, a date of 31 February), which are left out and counted, never repaired; one vendor spelled three ways; an invoice entered twice; a memo naming another vendor's invoice, which is refused and the owner named. The data is synthetic: a seeded month of 94 bank lines with the right answer written for every line.
+**The data is synthetic and has real problems:** two bank formats, unreadable rows (left out and counted, never repaired), one vendor spelled three ways, an invoice entered twice, a memo naming another vendor's invoice (refused, owner named). A seeded month of 102 bank lines has the right answer for every line; a made-up year has 24 statement files.
 
 ## The two people in the room, and what each cares about
 
 | | Cares about | What I'll show |
 |---|---|---|
-| **Managing partner** (owns the budget) | Cost per client, time to roll out, liability if it misses a fraud, what clients will think | A 4-week pilot on 3 clients' real months, success measured against their own process, a fee of [[PRICE]], and holds that stop a payment without ever making one |
-| **Systems lead** (technical expert) | Where the numbers come from, how answers are checked, what happens to client data, whether it really works | The rules in plain code, the check on every figure an answer states, approvals and exactly-once writes, tests, and the limits below |
+| **Managing partner** (owns the budget) | Cost per client, time to roll out, liability if it misses a fraud, what clients will think | A 4-week pilot on 3 clients' real months, scored against their own process (starting with their last 12 months of statement files, before anything is connected), a fee of [[PRICE]], and holds that stop a payment without ever making one |
+| **Systems lead** (technical expert) | Where the numbers come from, how answers are checked, what happens to client data, whether it really works | The rules in plain code, the check on every figure, a statement that must foot, approvals and exactly-once writes, tests, and the limits below |
 
 ## Main objections, and honest answers
 
 - **"Will it make up numbers?"** It can't state a figure no tool returned: the answer is sent back. The rules are plain code anyone can read.
 - **"QuickBooks already matches."** Yes, the easy matches. The agent is for the changed bank account, the payment made twice, and the lines no one can place.
 - **"Our clients' data."** Bank lines go to whichever model answers. Which model, and what is redacted first, is Northbridge's decision, made before the pilot.
-- **"Does it work on real data?"** Not shown yet. That is what the pilot measures.
+- **"Does it work on real data?"** Not shown yet. That is what the pilot measures: `make finance-year` scores the agent on a client's own statement files against the bookkeeper's own answers. It has run only on a made-up year.
 
 ## Assumptions and limitations
 
-- **Accuracy is not proven.** The 1.00 score on the seeded month is a regression guard, not an accuracy claim: one author wrote both the data and the rules.
-- **No live connections yet.** There is no bank feed or QuickBooks link, and an operator script loads the data. QuickBooks gives apps no access to its unmatched bank lines, so those must come from statement files or a bank-data provider.
-- **A hold doesn't yet stop a payment by itself.** It is a file a payment run must read. A release rests on the approver's word, because checking who owns the new account is not built.
-- **Some lines still go to a person:** one payment for several invoices, and an invoice paid in another currency.
-- **Model testing has been minimal.** Only the model's first decision was tested, on a small local model (11 of 13 cases pass). The hosted model planned for production has not been run.
+- **Accuracy is not proven.** The 1.00 on the seeded month and the made-up year is a regression guard, not an accuracy claim: one author wrote the data and the rules. No real bank's file has been read.
+- **No live connections yet.** There is no bank feed or QuickBooks link: a person hands over statement files, and an operator script loads the invoices. QuickBooks gives apps no access to its unmatched bank lines, so those come from files or a bank-data provider.
+- **Nothing yet stops a payment by itself.** Holds and the payment screen are a file and an exit code a payment run must read; nothing wires them in. A release rests on the approver's word: checking who owns a new account is not built.
+- **Some lines still go to a person:** a payment for several invoices the memo does not name in full, and an invoice paid in another currency (nothing is converted).
+- **Model testing has been minimal.** Only the model's first decision was tested, on a small local model (11 of 13 cases pass). The hosted model planned for production has not been run, and no model has been run on the payment screen.
 - **Built on my own runtime.** The agent sits on an agent runtime from my side project (approvals, exactly-once writes, tracing). The finance domain is new for this exercise (docs/ORIGIN.md).

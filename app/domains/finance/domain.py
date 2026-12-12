@@ -1,7 +1,7 @@
 """The finance domain: the month-end close assistant (docs/FINANCE_CLOSE.md).
 
 It reads a tenant's ledger and tells an accountant where a bank reconciliation stands. The rules that match a line to an invoice are code (`app/core/reconciliation.py`); the
-model picks a tool, quotes what it returns and explains the exceptions. Its two writes (`post_match`, `hold_payment`, `action_tools.py`) only record a decision a person approved;
+model picks a tool, quotes what it returns and explains the exceptions. Its two writes (`hold_payment`, `release_hold`, `action_tools.py`) only record a decision a person approved;
 it has no outward tool and no document search: `prefetch="never"` means no retrieval runs before the model, because every fact it may state is in a tool's result. Reuses `skill_search`/`use_skill` (`make_skill_tools("finance")`) and `ask_clarification`.
 """
 from dataclasses import dataclass
@@ -63,8 +63,8 @@ FINANCE_MANIFEST = AgentManifest(
     allowed_tools=tuple(t.name for t in FINANCE_DOMAIN_PLUGIN.tools()),
     display_name="Finance / Close assistant",
     description=(
-        "Reads the tenant's bank lines and ERP invoices and tells an accountant where a month-end reconciliation stands: what matched, what is a part-payment or a fee netted off, "
-        "what was paid twice, and what no rule could place. Every figure is computed by code and quoted from a tool. It can record a match for the books or hold an invoice's payment, each only after a person approves; it cannot pay, post to the ERP or contact a vendor."
+        "Reads the tenant's bank lines and ERP invoices and tells an accountant where a month-end reconciliation stands: what matched, what was paid short or in parts (with the likely reason, as a hint), "
+        "what was paid twice, and what no rule could place; and screens a payment batch before it goes to the bank (a held or already-paid invoice, an unknown payee, an account that is not the one last paid). Every figure and every verdict is computed by code and quoted from a tool. It can hold an invoice's payment or lift a hold, each only after a person approves; it cannot pay, post to the ERP or contact a vendor."
     ),
     icon="calculator",
     # Every fact it may state is in a tool's result, so nothing is retrieved before the model runs, and an answer is not followed by a second model call for follow-up chips.
