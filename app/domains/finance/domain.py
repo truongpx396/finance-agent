@@ -64,7 +64,7 @@ FINANCE_MANIFEST = AgentManifest(
     display_name="Finance / Close assistant",
     description=(
         "Reads the tenant's bank lines and ERP invoices and tells an accountant where a month-end reconciliation stands: what matched, what was paid short or in parts (with the likely reason, as a hint), "
-        "what was paid twice, and what no rule could place. Every figure is computed by code and quoted from a tool. It can hold an invoice's payment or lift a hold, each only after a person approves; it cannot pay, post to the ERP or contact a vendor."
+        "what was paid twice, and what no rule could place; and screens a payment batch before it goes to the bank (a held or already-paid invoice, an unknown payee, an account that is not the one last paid). Every figure and every verdict is computed by code and quoted from a tool. It can hold an invoice's payment or lift a hold, each only after a person approves; it cannot pay, post to the ERP or contact a vendor."
     ),
     icon="calculator",
     # Every fact it may state is in a tool's result, so nothing is retrieved before the model runs, and an answer is not followed by a second model call for follow-up chips.

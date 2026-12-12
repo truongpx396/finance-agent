@@ -42,7 +42,7 @@ question ──► model picks a typed, read-only tool ──► tool reads the 
 
 | | |
 |---|---|
-| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`hold_payment`, `release_hold`) in a pending-actions table, the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
+| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`hold_payment`, `release_hold`) in a pending-actions table, a payment-batch screen (a CSV or pain.001 file checked line by line against the books; a changed vendor account is blocked until a person confirms it by phone), the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
 | **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or bank-feed connector |
 | **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or bank-feed integration (the ledger is loaded by a script) |
 
@@ -80,7 +80,7 @@ by the same hand as the rules, so it shows the rules still do what they were wri
 
 ## 🛠️ The tools
 
-All four are `read_only`, tenant-scoped, take a period or a vendor (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo,
+All five are `read_only`, tenant-scoped, take a period, a vendor or a batch id (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo,
 the reason a row was refused) is returned inside the untrusted frame.
 
 | Tool | Answers |
@@ -89,8 +89,9 @@ the reason a row was refused) is returned inside the untrusted frame.
 | `list_exceptions(start, end, kind)` | The lines a person should look at, each with the sentence that says why (at most 25; the count says how many) |
 | `find_duplicate_payments(start, end)` | Payments made a second time, the first payment, the amount that may be recoverable, and the ERP double entries |
 | `vendor_position(vendor)` | One vendor's invoices (settled, part-paid, open) and what is still owed per currency |
+| `screen_payment_batch(batch_id)` | A payment batch a person submitted, checked line by line against the books: a held or already-paid invoice, an unknown payee, an account that is not the one last paid; says whether the batch is safe to send |
 
-The skill [month-end-reconciliation](app/domains/finance/skills/month-end-reconciliation/SKILL.md) turns the four into a worklist for the controller.
+The skill [month-end-reconciliation](app/domains/finance/skills/month-end-reconciliation/SKILL.md) turns the first four into a worklist for the controller; [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) is the system run that explains a batch that is not safe.
 
 ## 🚀 Quickstart
 
@@ -111,6 +112,8 @@ make up                                             # Postgres, Redis, Qdrant, L
 # `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
 make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
 make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for the payment run to skip
+make finance-screen ARGS="--tenant ecorp check batch.csv"  # screen a payment file (CSV or pain.001) before it goes to the bank: writes nothing, exit 1 when it is not safe
+make finance-batch ARGS="batch.csv --by maya --dry-run"  # the same, for the team: keeps it, tells Slack and the web client, starts the screening run (drop --dry-run)
 make finance-close ARGS=--dry-run                   # what the nightly close would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
 make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent
@@ -159,8 +162,8 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 |---|---|
 | `app/core/reconciliation.py` | The matching rules: pure, standard library only |
 | `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
-| `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` · `43-finance-statements-and-periods.sql` · `44-finance-actions-lifecycle.sql` | The `fin_*` tables, the direction, account, kind and dates added to them, the bank statements and signed-off months, and what an action records when it is released or carried out (re-runnable; `make appdata-migrate` applies them to an existing database) |
-| `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_period.py` · `finance_export.py` | The seeded month and its score · the loader (`make finance-load`) · a month's sign-off (`make finance-period`) · what the payment run and the ERP read (`make finance-export`) |
+| `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` · `43-finance-statements-and-periods.sql` · `44-finance-actions-lifecycle.sql` · `45-finance-payment-screen.sql` | The `fin_*` tables, the direction, account, kind and dates added to them, the bank statements and signed-off months, what an action records when it is released or carried out, and the vendor accounts and submitted batches the payment screen uses (re-runnable; `make appdata-migrate` applies them to an existing database) |
+| `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_period.py` · `finance_export.py` · `finance_screen.py` | The seeded month and its score · the loader (`make finance-load`) · a month's sign-off (`make finance-period`) · what the payment run reads (`make finance-export`) · the payment-batch screen and the vendor accounts it compares with (`make finance-screen`) |
 | `tests/core/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
 | `docs/FINANCE_CLOSE.md` · `docs/ORIGIN.md` | What is built and what is not · where this repository comes from |
 

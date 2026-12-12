@@ -45,6 +45,8 @@ mail-review:  ## Start the weekly review of the team mailbox as a system run in 
 	python -m scripts.jobs.mail_weekly_review $(ARGS)
 finance-close:  ## Start the nightly bank close as a system run in finance (docs/FINANCE_CLOSE.md; the same service account as mail-watch): ARGS="--dry-run" first, ARGS="--date 2026-11-30" for an earlier day
 	python -m scripts.jobs.finance_nightly_close $(ARGS)
+finance-batch:  ## Screen a payment batch for the team (docs/TOOL_PATTERNS.md 190): keeps it, tells the team channel, starts a screening run when it is not safe; ARGS="batch.csv --by maya" (--dry-run first); needs `make up`
+	python -m scripts.jobs.finance_batch_screen $(ARGS)
 
 ##@ Channels
 

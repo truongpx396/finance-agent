@@ -152,6 +152,7 @@ def adapters() -> dict[Slot[Any], object]:
         sales_ports.lead_store: sales_store,
         finance_ports.ledger_store: finance_store,
         finance_ports.action_store: finance_store,
+        finance_ports.payment_screen_store: finance_store,
         ops_ports.incident_store: ops_store,
         ops_ports.metrics_reader: ops_metrics_client.PrometheusMetricsReader(),
         ecorp_ports.knowledge_base: ecorp_store,

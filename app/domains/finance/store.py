@@ -1,11 +1,13 @@
 """Fixed, parameterized queries against `fin_*` (postgres-init/39-finance-ledger.sql). No generated SQL; every statement names `tenant`; one pooled `appdata` connection, as
 app/domains/sales/store.py. `async with get_connection()` is one transaction, so an import or a replacement either lands whole or leaves the old ledger."""
+import json
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
+from app.core.payment_screen import BatchLine, KnownAccount
 from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
 from app.core.statements import PeriodState, Statement, period_of, transition_refusal
 from app.domains.finance.ports import (
@@ -15,6 +17,7 @@ from app.domains.finance.ports import (
     PeriodClosedError,
     PeriodStateError,
     StatementRefusedError,
+    StoredBatch,
 )
 from app.platform.sql_store import get_connection
 
@@ -315,3 +318,62 @@ async def holds_proposed_since(tenant: str, principal: str, since: datetime) -> 
         cur = await conn.execute(sql, [tenant, principal, since])
         row = await cur.fetchone()
     return int(row[0]) if row else 0
+
+
+async def known_accounts(tenant: str) -> dict[str, list[KnownAccount]]:
+    async with get_connection() as conn:
+        cur = await conn.execute("SELECT vendor, account, last_paid, verified_on FROM fin_vendor_accounts WHERE tenant = %s ORDER BY vendor, account", [tenant])
+        known: dict[str, list[KnownAccount]] = defaultdict(list)
+        for vendor, account, last_paid, verified_on in await cur.fetchall():
+            known[vendor].append(KnownAccount(account, last_paid, verified_on))
+        return dict(known)
+
+
+async def import_accounts(tenant: str, rows: Sequence[tuple[str, str, date | None]]) -> int:
+    """One statement per row inside one transaction. `last_paid` only moves forward (`GREATEST` ignores a NULL), so replaying an older history changes nothing."""
+    sql = (
+        "INSERT INTO fin_vendor_accounts (tenant, vendor, account, last_paid) VALUES (%s, %s, %s, %s) "
+        "ON CONFLICT (tenant, vendor, account) DO UPDATE SET last_paid = GREATEST(fin_vendor_accounts.last_paid, EXCLUDED.last_paid) RETURNING (xmax = 0)"
+    )
+    added = 0
+    async with get_connection() as conn:
+        for vendor, account, last_paid in rows:
+            cur = await conn.execute(sql, [tenant, vendor, account, last_paid])
+            row = await cur.fetchone()
+            added += 1 if row and row[0] else 0
+    return added
+
+
+async def verify_account(tenant: str, vendor: str, account: str, verified_by: str, on: date) -> bool:
+    sql = (
+        "INSERT INTO fin_vendor_accounts (tenant, vendor, account, verified_on, verified_by) VALUES (%s, %s, %s, %s, %s) "
+        "ON CONFLICT (tenant, vendor, account) DO UPDATE SET verified_on = EXCLUDED.verified_on, verified_by = EXCLUDED.verified_by RETURNING (xmax = 0)"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, vendor, account, on, verified_by])
+        row = await cur.fetchone()
+    return bool(row and row[0])
+
+
+def _line_json(line: BatchLine) -> dict[str, str | int]:
+    return {"n": line.n, "payee": line.payee, "account": line.account, "amount": str(line.amount), "currency": line.currency, "reference": line.reference, "invoice": line.invoice}
+
+
+async def record_batch(tenant: str, batch: StoredBatch) -> bool:
+    sql = (
+        "INSERT INTO fin_payment_batches (tenant, id, submitted_by, lines, unread) VALUES (%s, %s, %s, %s::jsonb, %s::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, batch.id, batch.submitted_by, json.dumps([_line_json(ln) for ln in batch.lines]), json.dumps(batch.unread)])
+        return await cur.fetchone() is not None
+
+
+async def batch(tenant: str, batch_id: str) -> StoredBatch | None:
+    async with get_connection() as conn:
+        cur = await conn.execute("SELECT id, submitted_by, submitted_at, lines, unread FROM fin_payment_batches WHERE tenant = %s AND id = %s", [tenant, batch_id])
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    lines = tuple(BatchLine(d["n"], d["payee"], d["account"], Decimal(d["amount"]), d["currency"], d["reference"], d["invoice"]) for d in row[3])
+    return StoredBatch(row[0], row[1], row[2], lines, tuple((a, b) for a, b in row[4]))
+

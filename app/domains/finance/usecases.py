@@ -28,6 +28,7 @@ from app.core.reconciliation import (
     Outcome,
     VendorDirectory,
     find_duplicate_invoices,
+    invoice_states,
     reconcile,
 )
 from app.core.statements import (
@@ -49,6 +50,32 @@ from app.domains.finance.ports import (
     StatementRefusedError,
     action_store,
     ledger_store,
+)
+from app.domains.finance.screen_report import (
+    notice_text as notice_text,  # published with the screen's use cases: what a job tells the team
+)
+from app.domains.finance.screen_report import report as report
+from app.domains.finance.screening import (
+    import_vendor_accounts as import_vendor_accounts,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import list_accounts as list_accounts
+from app.domains.finance.screening import (
+    record_paid as record_paid,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    screen_file as screen_file,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    screen_lines as screen_lines,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    screen_stored as screen_stored,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    submit_batch as submit_batch,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.screening import (
+    verify_vendor_account as verify_vendor_account,  # the payment-batch screen (pattern 190), published here with the other use cases
 )
 from app.ports.outbound import mail
 
@@ -92,17 +119,8 @@ def amount_by_currency(result: PeriodResult, decisions: Sequence[Decision]) -> d
 
 
 def invoice_balances(result: PeriodResult) -> dict[str, tuple[str, Decimal]]:
-    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end. A credit note is not here: it is not owed, and nothing is paid against it."""
-    payable = [inv for inv in result.invoices if inv.kind is InvoiceKind.INVOICE]
-    owed = {inv.id: (inv.amount) for inv in payable}
-    state = {inv.id: "open" for inv in payable}
-    for d in result.all_decisions:
-        for invoice_id in d.invoice_ids:
-            if d.outcome is Outcome.MATCHED:
-                state[invoice_id], owed[invoice_id] = "settled", Decimal(0)
-            elif d.outcome is Outcome.PARTIAL and d.residual is not None:
-                state[invoice_id], owed[invoice_id] = "partial", d.residual
-    return {inv_id: (state[inv_id], owed[inv_id]) for inv_id in state}
+    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end."""
+    return invoice_states(result.all_decisions, result.invoices)
 
 
 async def import_ledger(
