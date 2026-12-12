@@ -19,7 +19,7 @@ def test_precision_and_recall_per_outcome():
     sample, _, decisions = run()
     report = score(decisions, sample.truth)
     assert {name: (r["precision"], r["recall"]) for name, r in report.items()} == {o.value: (1.0, 1.0) for o in Outcome}
-    assert {name: r["lines"] for name, r in report.items()} == {"matched": 88, "partial": 3, "duplicate": 2, "unmatched": 5}
+    assert {name: r["lines"] for name, r in report.items()} == {"matched": 90, "partial": 3, "duplicate": 3, "unmatched": 6}
 
 
 def test_a_wrong_invoice_does_not_count_as_a_hit():
@@ -33,7 +33,7 @@ def test_unreadable_rows_are_reported_and_leave_no_decision():
     sample, cleaned, decisions = run()
     assert [rid for c in cleaned for rid, _ in c.rejected] == ["B-BAD1", "B-BAD2"]
     assert {d.line_id for d in decisions}.isdisjoint({"B-BAD1", "B-BAD2"})
-    assert sum(len(c.lines) for c in cleaned) == len(decisions) == 98
+    assert sum(len(c.lines) for c in cleaned) == len(decisions) == 102
 
 
 def test_most_lines_clear_without_a_person_and_the_rest_say_why():

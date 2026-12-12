@@ -25,22 +25,22 @@ from tests.ecorp import ECORP_SYSTEM_PROMPT, build_graph
 from tests.fakes.ledger import InMemoryLedgerStore
 
 RESULT = (
-    "Reconciliation 2026-11-01 to 2026-11-30.\nBank lines in the period: 98: 88 matched, 3 partial, 2 duplicate, 5 unmatched.\n"
-    "Amount in unmatched and duplicate lines, by currency: 3,210.00 EUR; 5,340.15 USD; 17,500,000 JPY.\n- INV-0102 (ERP-102): 2,000.00 USD, settled"
+    "Reconciliation 2026-11-01 to 2026-11-30.\nBank lines in the period: 102: 90 matched, 3 partial, 3 duplicate, 6 unmatched.\n"
+    "Amount in unmatched and duplicate lines, by currency: 6,110.00 EUR; 7,640.15 USD.\n- INV-0102 (ERP-102): 2,000.00 USD, settled"
 )
 
 
 @pytest.mark.parametrize(
     "answer",
     [
-        "Of the 98 bank lines, 88 matched and 5 were unmatched.",
-        "3210 EUR was paid twice, and 5,340.15 USD is in unmatched lines.",  # a different format of the same figure
-        "That is 17,500,000 JPY, in one transfer.",
+        "Of the 102 bank lines, 90 matched and 6 were unmatched.",
+        "6110 EUR is in unmatched and duplicate lines, and 7,640.15 USD too.",  # a different format of the same figure
+        "That is 6,110.00 EUR, in two lines.",
         "Invoice INV-0102 is settled for 2000 USD.",
         "Invoice 102 is settled.",  # the number inside an identifier, said bare
-        "For 2026-11-01 to 2026-11-30, 98 lines.",  # a date is not a figure
-        "1. Unmatched lines\n2) Duplicates\n- 3. a nested list marker, then 98 lines",  # list markers
-        "88 matched [1] and 5 did not [2].",  # citation markers
+        "For 2026-11-01 to 2026-11-30, 102 lines.",  # a date is not a figure
+        "1. Unmatched lines\n2) Duplicates\n- 3. a nested list marker, then 102 lines",  # list markers
+        "90 matched [1] and 6 did not [2].",  # citation markers
         "No figures here at all.",
     ],
 )
@@ -51,11 +51,11 @@ def test_an_answer_that_only_quotes_the_results_is_never_sent_back(answer):
 @pytest.mark.parametrize(
     ("answer", "invented"),
     [
-        ("88 of 98 is about 90%, so most lines matched.", ["90"]),  # a percentage the model worked out
+        ("90 of 102 is about 88%, so most lines matched.", ["88"]),  # a percentage the model worked out
         ("That is 6,000.00 USD in all.", ["6,000.00"]),  # a sum of two figures it was given
-        ("Of the 98 lines, 86 matched.", ["86"]),  # one wrong count among right ones
+        ("Of the 102 lines, 86 matched.", ["86"]),  # one wrong count among right ones
         ("About 3,200 EUR was paid twice.", ["3,200"]),  # rounded
-        ("The 5 unmatched lines total 21,000.00 USD.", ["21,000.00"]),
+        ("The 6 unmatched lines total 21,000.00 USD.", ["21,000.00"]),
         ("I count 4 unmatched lines.", ["4"]),  # a miscount of the one thing the result states exactly
     ],
 )
@@ -108,7 +108,7 @@ def test_the_check_is_registered_below_claimed_unrun_and_above_deferred_and_neve
 
 
 def test_only_a_domain_that_asks_for_it_is_checked():
-    answer = "About 90% of the 98 lines matched, which is good for a month end."
+    answer = "About 88% of the 102 lines matched, which is good for a month end."
     assert "ungrounded_number" in _judge(_state(answer), numbers_from_tools=True)["output_findings"]
     assert "ungrounded_number" not in _judge(_state(answer), numbers_from_tools=False)["output_findings"]
     assert FINANCE_MANIFEST.numbers_from_tools is True
@@ -117,14 +117,14 @@ def test_only_a_domain_that_asks_for_it_is_checked():
 def test_an_honest_answer_passes_and_the_finding_is_counted_when_it_does_not():
     before = metric_value(metrics.agent_ungrounded_number_total)
 
-    assert _judge(_state("Of the 98 lines in the period, 88 matched and 5 were unmatched."), True)["output_findings"] == {}
+    assert _judge(_state("Of the 102 lines in the period, 90 matched and 6 were unmatched."), True)["output_findings"] == {}
     assert metric_value(metrics.agent_ungrounded_number_total) == before
-    _judge(_state("Of the 98 lines in the period, 86 matched and 5 were unmatched."), True)
+    _judge(_state("Of the 102 lines in the period, 86 matched and 6 were unmatched."), True)
     assert metric_value(metrics.agent_ungrounded_number_total) == before + 1
 
 
 def test_a_figure_the_person_typed_is_quotable_in_the_judged_turn_but_not_from_an_earlier_one():
-    answer = "No payment of 1,500 USD appears among the 98 lines of the period, so nothing matches it."
+    answer = "No payment of 1,500 USD appears among the 102 lines of the period, so nothing matches it."
     asked = _state(answer, question="Is there a payment of 1,500 USD in 2026-11-01 to 2026-11-30?")
     assert _judge(asked, True)["output_findings"] == {}
 
@@ -134,12 +134,12 @@ def test_a_figure_the_person_typed_is_quotable_in_the_judged_turn_but_not_from_a
 
 
 def test_the_retry_text_names_the_figures_and_says_what_to_do():
-    findings = _judge(_state("About 90% of the 98 lines matched, which is good for a month end."), True)["output_findings"]
+    findings = _judge(_state("About 88% of the 102 lines matched, which is good for a month end."), True)["output_findings"]
 
     feedback = check_for("ungrounded_number").feedback
     assert feedback is not None
     text = feedback(findings["ungrounded_number"])
-    assert "90" in text
+    assert "88" in text
     assert "no tool returned" in text
     assert "do not add, subtract, round" in text
 
@@ -157,8 +157,8 @@ def _call_summary():
 
 
 ASK = "How does the bank reconciliation for 2026-11-01 to 2026-11-30 stand?"
-INVENTED = "About 90% of the lines matched this month, so the close is in good shape and only a few lines need anybody's attention."
-HONEST = "Of the 98 bank lines in the period, 88 matched and 5 were unmatched, so those 5 need a person to place them."
+INVENTED = "About 88% of the lines matched this month, so the close is in good shape and only a few lines need anybody's attention."
+HONEST = "Of the 102 bank lines in the period, 90 matched and 6 were unmatched, so those 6 need a person to place them."
 
 
 async def test_a_whole_turn_an_invented_figure_is_sent_back_and_the_corrected_answer_is_shown():
@@ -179,4 +179,4 @@ async def test_a_whole_turn_an_answer_that_keeps_inventing_is_replaced_not_shown
         result = await graph.ainvoke({"messages": [HumanMessage(content=ASK)]}, config=_config())
 
     assert result["messages"][-1].content == fallback_message("ungrounded_number")
-    assert "90%" not in result["messages"][-1].content
+    assert "88%" not in result["messages"][-1].content

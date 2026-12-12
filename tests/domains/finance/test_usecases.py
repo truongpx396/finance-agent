@@ -16,10 +16,10 @@ from tests.fakes.ledger import InMemoryLedgerStore
 
 
 async def test_a_period_is_decided_with_the_lines_before_it(ledger):
-    # Invoice 105 was paid on 21 and again on 23 November, invoice 117 on 20 and again on 23. A period that starts on the 23rd still sees both second payments as duplicates.
+    # Invoice 105 was paid on 21 and again on 23 November, invoice 117 on 20 and again on 23, and the two invoices 305 and 306 on 21 and again on 23. A period that starts on the 23rd still sees all three second payments as duplicates.
     result = await reconcile_period("ecorp", date(2026, 11, 23), date(2026, 11, 23))
 
-    assert [d.outcome for d in result.decisions].count(Outcome.DUPLICATE) == 2
+    assert [d.outcome for d in result.decisions].count(Outcome.DUPLICATE) == 3
     assert all(result.lines[d.line_id].posted == date(2026, 11, 23) for d in result.decisions)
 
 
@@ -40,8 +40,8 @@ async def test_amounts_are_added_per_currency_by_code(ledger):
     result = await reconcile_period("ecorp", date(2026, 11, 1), date(2026, 11, 30))
 
     unplaced = result.in_period(Outcome.UNMATCHED) + result.in_period(Outcome.DUPLICATE)
-    # worked by hand from the planted lines: 750.00 + 310.15 + 990.00 + 640.00 + 2,650.00 (the second payment of 117) = 5,340.15 USD; 3,210.00 EUR (the second payment of 105); 17,500,000 JPY (the batch payment)
-    assert amount_by_currency(result, unplaced) == {"EUR": Decimal("3210.00"), "JPY": Decimal(17_500_000), "USD": Decimal("5340.15")}
+    # worked by hand from the planted lines: 750.00 + 310.15 + 990.00 + 640.00 + 1,300.00 (two open invoices of initech together) + 2,650.00 (the second payment of 117) + 1,000.00 (the second payment of 305 and 306) = 7,640.15 USD; 3,210.00 (the second payment of 105) + 2,900.00 (100.00 short of 301 and 302) = 6,110.00 EUR; the yen batch now settles invoices 106 and 107, so no JPY is left
+    assert amount_by_currency(result, unplaced) == {"EUR": Decimal("6110.00"), "USD": Decimal("7640.15")}
 
 
 async def test_balances_follow_the_decisions(ledger):

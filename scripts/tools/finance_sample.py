@@ -107,9 +107,19 @@ def build() -> Sample:
     second = s.invoice(202, "acme", "1500.00", number="INV-2026-0115")
     s.pay("bank_a", d + timedelta(days=2), "1500.00", first, "INV-2026-0114", "ACME CORP", Outcome.MATCHED, first)
     s.pay("bank_b", d + timedelta(days=4), "1500.00", second, "PMT ACME INV 2026-0115", "ACME CORP", Outcome.MATCHED, second)
-    s.invoice(106, "stark", "8400000")  # one transfer for two invoices
-    s.invoice(107, "stark", "9100000")
-    s.pay("bank_b", d, "17500000", None, "INV-0106 INV-0107", "STARK COMP JP", Outcome.UNMATCHED, currency="JPY")
+    a = s.invoice(106, "stark", "8400000")  # one transfer for two invoices, the memo names both and the open amounts add up
+    b = s.invoice(107, "stark", "9100000")
+    s.pay("bank_b", d, "17500000", None, "INV-0106 INV-0107", "STARK COMP JP", Outcome.MATCHED, a, b, currency="JPY")
+    s.invoice(301, "globex", "1000.00")  # one transfer for two invoices, 100.00 short: which invoice the shortfall belongs to is not the rules' to say
+    s.invoice(302, "globex", "2000.00")
+    s.pay("bank_b", d, "2900.00", None, "INV-0301 INV-0302", "GLOBEX GERMANY", Outcome.UNMATCHED, currency="EUR")
+    s.invoice(303, "initech", "500.00")  # a transfer with no invoice number that equals two open invoices together: named, never settled
+    s.invoice(304, "initech", "800.00")
+    s.pay("bank_a", d, "1300.00", None, "PMT INITECH", "INITECH INC", Outcome.UNMATCHED)
+    a = s.invoice(305, "acme", "400.00")  # one transfer for two invoices, and the same transfer sent again two days later
+    b = s.invoice(306, "acme", "600.00")
+    s.pay("bank_a", d + timedelta(days=1), "1000.00", None, "INV-0305 AND INV-0306", "ACME CORP", Outcome.MATCHED, a, b)
+    s.pay("bank_a", d + timedelta(days=3), "1000.00", None, "INV-0305 AND INV-0306", "ACME CORP", Outcome.DUPLICATE, a, b)
     s.invoice(108, "initech", "750.00")  # two open invoices of one amount, and a memo with no number
     s.invoice(109, "initech", "750.00")
     s.pay("bank_a", d, "750.00", None, "PMT INITECH", "INITECH INC", Outcome.UNMATCHED)
