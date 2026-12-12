@@ -2,7 +2,7 @@
 
 What data the close assistant works on, where each kind comes from, what is wrong with it in practice, what the system does about that, how often it arrives, who owns it once it is in, and what leaves. [FINANCE_CLOSE.md](FINANCE_CLOSE.md) says what is built, piece by piece; this page says it by kind of data. Where a thing is not built, it says so (the last section lists them).
 
-State of the code on 2026-12-13, with the statement-file readers of pattern 191.
+State of the code on 2026-12-13, with the statement-file readers of pattern 191 and the invoice loader of pattern 192.
 
 ## The short version
 
@@ -73,8 +73,8 @@ flowchart LR
 | Data | Source of truth | How it gets in today | How often it is likely to arrive | Who owns it once it is in | Table |
 |---|---|---|---|---|---|
 | Bank statements | The bank | A file a person downloads, then `make finance-statement` | Daily to monthly, as often as someone exports; at least once a close | The bank: a stored line is never overwritten | `fin_bank_lines`, `fin_statements` |
-| Invoices and credit notes | The ERP (a QuickBooks Online Bill is an invoice, a VendorCredit a credit note) | **Seeded sample only; no real loader exists** | Before each close at the least; daily if it is ever fed from the ERP | The ERP: one that arrives again changed is updated | `fin_invoices` |
-| Vendor names | The ERP's vendor list, and a person's corrections | The same: sample only | When a vendor is added or a bank spells a name a new way | A person | `fin_vendor_names` |
+| Invoices and credit notes | The ERP (a QuickBooks Online Bill is an invoice, a VendorCredit a credit note) | A file a person exports from the ERP, one row per bill, then `make finance-invoices` (`make finance-load` is the seeded demo month) | Before each close at the least; daily only if someone exports that often | The ERP: one that arrives again changed is updated | `fin_invoices` |
+| Vendor names | The ERP's vendor list, and a person's corrections | A vendor list a person exports (`--vendors`), plus the names printed on the bills | When a vendor is added or a bank spells a name a new way | A person | `fin_vendor_names` |
 | Vendor payment accounts | Payment history, and a person's phone call to the vendor | `make finance-screen ARGS="accounts import / verify / paid"` | After each safe batch; whenever a vendor confirms a change | A person only. No agent tool writes it | `fin_vendor_accounts` |
 | Payment batches | The payables system, before it goes to the bank | `make finance-screen` (checks, writes nothing) or `make finance-batch` (keeps and tells the team) | Each payment run, weekly for many teams | Whoever submitted it; kept under a digest of its lines | `fin_payment_batches` |
 | Vendor emails | A shared Gmail mailbox | `make mail-watch`, read-only (`gmail.readonly`) | A cron job; the example in the job is every 15 minutes | The mail provider. The copy here is deleted after 30 days | `mail_items` |
@@ -108,21 +108,26 @@ flowchart LR
 
 ### Invoices, credit notes and vendor names
 
-**Source.** The ERP. The one named as the target is QuickBooks Online: a Bill is an invoice here, a VendorCredit is a credit note (`kind = credit_note`), an Account is a bank account label. That mapping is a plan, not code.
+**Source.** The ERP. The one named as the target is QuickBooks Online: a Bill is an invoice here, a VendorCredit is a credit note (`kind = credit_note`), an Account is a bank account label. That mapping is a plan, not code: the loader reads a CSV a person exports, and no ERP's own export has been read (below).
 
 **What is wrong with it in practice.**
 - One invoice is written many ways (`INV-0042`, `0042`, `42`, `PMT ACME INV 42`), and a year inside the number (`INV-2026-0114`) is not the number.
 - The same bill is entered twice. A vendor's credit note is not a payment and is not owed. An invoice changes after it was paid or held against.
 - A bank's payer name is not the vendor's name (`ACME GMBH`, `ACME`, a typo).
+- An export is not tidy. QuickBooks's own import layout is one row per line item, so a bill number repeats with different amounts; Oracle's payables report has no id and repeats the bill's amount on every line; void bills, payments and total lines sit among the bills; a credit is a negative number or a type word, depending on the system; `03/04/2026` is two days.
 
 **What the system does.**
 - The matching rules are code (`app/core/reconciliation.py`): four outcomes, each with the sentence that justifies it. What no rule can settle is left for a person and says why.
 - Invoice numbers are compared by all their digit runs, so a memo may drop leading parts but never add one; a memo that fits two invoices is left for a person.
 - Vendor names are a table a person can read and correct. A name outside it counts only when it is close to exactly one vendor, and then the line is flagged for review. An alias never moves from one vendor to another.
 - Same vendor, number, currency and amount twice is reported as a duplicate bill.
+- **The file is read only where nothing has to be guessed** (`make finance-invoices`, pattern 192). Columns are found by name. A row it cannot read is reported with its row number and reason and stored as excluded, so a later reconciliation can say a bill is missing from the books. A void bill, a payment or a total line is left out and said. A sign never makes a credit note (its type must say so), a bill spread over line items is refused and not added up, and an amount in the wrong date or number format is refused with its row. `--check` reads and describes, with no database.
+- It adds and updates, and never deletes: a second export that overlaps the first adds nothing twice.
 - An invoice that arrives again changed is updated (the ERP owns it), and the open actions on it are listed to be rechecked, because what they recorded may no longer be true.
 
-**Gap, the largest one.** **No command loads a real invoice or vendor file into the ledger.** `make finance-load` loads the seeded sample. `make finance-year` reads an invoices CSV and a vendors CSV, but only to score a year in memory. The import use case (`import_ledger`) exists, is idempotent and is tested; nothing feeds it real rows. The layout it would take is the one the year test already reads: invoices `id, vendor, number, amount, currency, kind, issued, due`; vendors `vendor, name`.
+**Evidence.** Run on other people's files (2026-12-13): five Oracle payables reports from a library-system plugin for a London borough (each read as one bill, the repeated line amounts said once), a QuickBooks-style bills file of 208 bills (a benchmark's data, not an export), 40 purchase bills with lakh digit grouping, and 4,719 payment lines from five UK councils' and departments' "spend over £500" files, which are payments with a transaction number and no invoice number: where that number repeated across different amounts the file was refused, correctly, because it is not an id. They are not a customer's books.
+
+**Gap, the largest one.** **No ERP's own export has been read.** The column names are the ones QuickBooks's bill import, Xero's bill template, Oracle's payables report and the year test use; QuickBooks's reports are customised per company and Xero's template is downloaded from inside Xero, so neither was checked against a real file, and a localised ERP's headings (German, French, Spanish) are not known. A bill with no number can be placed only by its amount (said in a note). An open balance, payment status and tax are not kept: the ledger holds what was billed. A corrected file's old exclusions stay listed until the ledger is rebuilt.
 
 ### Vendor bank accounts and payment history
 
@@ -186,7 +191,7 @@ Every table carries `tenant`, and every statement names it. The tenant comes fro
 | A payment batch | A person submits it | Each payment run | `make finance-screen`, `make finance-batch` |
 | A month's sign-off | A person | Monthly | `make finance-period` |
 | A question | A person | Any time | The chat |
-| An invoice or vendor load | Not built | At least before each close | |
+| An invoice or vendor load | A person exports from the ERP | At least before each close | `make finance-invoices` |
 
 Nothing here is real-time. The books are as fresh as the last file someone loaded.
 
@@ -204,15 +209,15 @@ Nothing here is real-time. The books are as fresh as the last file someone loade
 ## What a pilot needs from a customer
 
 1. A year of bank statements per account, in the bank's own export (MT940, camt.053 or CSV), so the readers can be run on a real file first with `make finance-statement ARGS="--check file"`, which prints only counts, dates and balances and stores nothing.
-2. The ERP's invoice list for the same time: id, vendor, number, amount, currency, issued, due, and the credit notes.
-3. The vendor list, with every name a bank might print.
+2. The ERP's bill list for the same time, **one row per bill, not per line item**: the ERP's own id, vendor, number, amount, currency, issued, due, and the credit notes with a type that says so. Run `make finance-invoices ARGS="--check --invoices file.csv"` first: it prints counts, row numbers, reasons and the total per currency to compare with the ERP's own report, and stores nothing.
+3. The vendor list, with every name a bank might print (`--vendors`).
 4. The team's own answers for a closed month (which payment settled which invoice), to score with `make finance-year`. This is the only number that settles accuracy.
 5. A recent payment batch and the vendors' bank accounts as last paid, if the batch screen is wanted.
 6. A decision on where the model runs, before any real figure is sent to one.
 
 ## What is not built
 
-1. **No loader for real invoices and vendors.** Without it the ledger holds only the seeded sample, so nothing real can be reconciled end to end. The year test is the only place a real invoice file is read.
+1. **No ERP integration, and no ERP's own export has been read.** The loader takes a CSV a person exports (pattern 192); it is not a QuickBooks or Xero connection, and its column names are those of the documented layouts, not of a real file from either.
 2. **No live feeds.** No bank API, Plaid, BAI2 or QuickBooks Online connection. A person hands over each file.
 3. **Nothing consumes the holds file.** A payment run that does not read it still pays a held invoice.
 4. **Real data and the model provider.** Nothing in the repository decides where a customer's figures may be sent, and the traces keep names and amounts.

@@ -9,6 +9,7 @@ This page says what the demo shows and how to run each part yourself. The custom
 | 3. A vendor's bank-change email | `make up`, Mailpit and a model | The replay of the email scenarios passes in CI. Not yet run live. |
 | 4. A payment file before it goes to the bank | `make up` for the commands; the output below needs nothing | The output below is the same code run in memory over the test fakes (2026-12-12). Not yet run by hand on a live stack, and no model has been run on its tool. |
 | 5. Statement files and the one-year test | Python 3.13, nothing running | Run on 2026-12-12; the output below is copied from it |
+| 6. The ERP's invoice and vendor files | Python 3.13, nothing running for `--check`; `make up` to store | `--check` run on 2026-12-13; the output below is copied from it. The storing path is tested over an in-memory ledger and has not been run by hand on a live database. |
 
 ## 1. The data and its problems
 
@@ -122,6 +123,43 @@ PASSED
 
 The figure that counts is the clean matches the people agree with; one wrong clean match fails the run. **On this made-up year it is 100% by construction: a regression guard, not an accuracy claim.** On a client's own files, with `--answers` from their own bookkeeper, it is the number the pilot is for.
 
+## 6. The ERP's invoice and vendor files
+
+The invoices the rules match payments to come from a file a person exports from the ERP, one row per bill. Without `--check` the same command stores them for a tenant (needs `make up`); with it, the file is read and described and nothing is stored:
+
+```bash
+make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-us.csv --format us --currency USD"
+```
+
+```text
+bills-us.csv: 4 invoice(s), 1 credit note(s), 2 vendor(s), 1 row(s) not read, 3 left out
+  invoices add up to 15880.50 USD (credit notes not taken off): compare with the ERP's own report
+  could not read row 12: amount '-75.00' is negative on a bill: a credit is one only when its type says credit note (a sign never decides)
+  left out row 9: status 'Voided': not a live bill
+  left out row 10: type 'Bill Payment' is not a bill or a credit
+  left out row 13: a total line
+  note: no currency column: every amount is read as USD
+  note: 1 bill(s) have no number: a bank's memo cannot name them, only their amount can place them
+```
+
+The file is invented, in the layout QuickBooks's bill import documents. Nothing in it is repaired: a negative amount on a bill is refused with its row number, a void bill, a payment and a total line are left out and said, and the total per currency is printed so a person can compare it with the ERP's own report. A second export that overlaps the first adds nothing twice, updates a bill the ERP changed, and never deletes one.
+
+An export with no id column, such as Oracle's payables report, says so, and `--id-from-number` makes a bill its vendor and its number. It repeats a bill's amount on every line; those lines are read as one bill and the repeat is said once:
+
+```bash
+make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-oracle-lines.csv --currency GBP --id-from-number --format uk"
+```
+
+```text
+bills-oracle-lines.csv: 2 invoice(s), 1 credit note(s), 2 vendor(s), 0 row(s) not read, 0 left out
+  invoices add up to 177.58 GBP (credit notes not taken off): compare with the ERP's own report
+  note: 2 row(s) repeat an earlier row exactly (a bill with several lines whose bill-level amount is repeated on each): read once
+```
+
+A file with the same bill number and different amounts on several rows is a line-item export. It is refused ("export one row per bill") and never added up, because a bill's total is the ERP's number and the loader cannot know which lines are tax, discount or freight (pattern 192).
+
+The reader was also run, by hand, on other people's bill files: five Oracle payables reports from a library-system plugin for a London borough, a bills file laid out like QuickBooks's import (208 bills), 40 purchase bills with lakh digit grouping, and 4,719 payment lines from five UK public bodies' spend files. **No ERP's own export has been read**, and a QuickBooks or Xero file may use other column names.
+
 ## Where to look in the code
 
 | Question | Where |
@@ -129,12 +167,13 @@ The figure that counts is the clean matches the people agree with; one wrong cle
 | Where do the numbers come from? | `app/core/reconciliation.py`: the rules, standard library only, so a tool, a job and a test run the same decisions |
 | How is an answer checked? | Every figure an answer states must be one a tool returned in that turn (`docs/GRAPH_PATTERNS.md`, pattern 180). The check compares values, so a wrong figure that equals another figure in the results passes. |
 | Can it pay, or record something twice? | `app/domains/finance/action_tools.py`: three writes that only record, each waits for an approver, and a retry cannot record twice |
+| How is the ERP's bill file read? | `app/core/ledger_files.py` (the reader), `app/domains/finance/ledger_import.py` (the vendor check), `scripts/tools/finance_invoices.py` |
 | How is a bank file read and checked? | `app/core/statement_files.py` (the readers), `app/core/statements.py` (a statement must foot), `app/core/payment_screen.py` (the screen) |
-| Why each guard exists | `docs/FINANCE_CLOSE.md`, `docs/TOOL_PATTERNS.md` (patterns 181, 186 to 191) |
+| Why each guard exists | `docs/FINANCE_CLOSE.md`, `docs/TOOL_PATTERNS.md` (patterns 181, 186 to 192) |
 
 ## Known limits
 
-- **Data and connections:** the data is synthetic and no customer's file has been read. There is no bank feed or QuickBooks connection: a person hands over statement files.
+- **Data and connections:** the data is synthetic and no customer's file has been read. There is no bank feed or QuickBooks connection: a person hands over statement files and the ERP's bill export, and no ERP's own export has been read.
 - **Holds and the screen:** a hold is a file, and the payment screen an exit code, that nothing in a payment run reads yet; a release rests on the approver's word.
 - **Left for a person:** a payment for several invoices the memo does not name in full, and an invoice paid in another currency (nothing is converted).
 - **Model testing:** only the model's first decision has been tested, on a small local model; no model has been run on the payment screen. The full list is in [BRIEF.md](BRIEF.md).

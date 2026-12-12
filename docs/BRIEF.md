@@ -31,7 +31,7 @@ The agent:
 - Flags invoices entered twice and payments made twice.
 - Turns a vendor's bank-change email into a payment hold that a person must release.
 - Screens a payment file before it goes to the bank: a held or paid invoice, a bad IBAN, a changed account.
-- Reads statement files (MT940, camt.053, CSV); one is imported only if its lines add up to the closing balance to the cent.
+- Reads statement files (MT940, camt.053, CSV; one is imported only if its lines add up to the closing balance to the cent) and the ERP's bill export; a row it would have to guess at is refused and counted.
 - Answers questions about the month.
 
 An answer may state only figures a tool returned. Every write waits for an approver, and none pays, posts or contacts anyone.
@@ -54,8 +54,8 @@ An answer may state only figures a tool returned. Every write waits for an appro
 
 ## Assumptions and limitations
 
-- **Accuracy is not proven.** The 1.00 on the seeded month and the made-up year is a regression guard, not an accuracy claim: one author wrote the data and the rules. No customer's file has been read; the readers have run on 22 sample files other people wrote (65 of 79 statements foot, the rest are inconsistent in themselves) and the CSV reader on 31 public bank exports (24 read in full; the US column names matched).
-- **No live connections yet.** There is no bank feed or QuickBooks link: a person hands over statement files, and an operator script loads the invoices. QuickBooks gives apps no access to its unmatched bank lines, so those come from files or a bank-data provider.
+- **Accuracy is not proven.** The 1.00 on the seeded month and the made-up year is a regression guard, not an accuracy claim: one author wrote the data and the rules. No customer's file has been read. The readers have run on 22 sample files other people wrote (65 of 79 statements foot; the rest are inconsistent in themselves), 31 public bank CSVs (24 read in full) and public bill files, but no ERP's own export.
+- **No live connections yet.** There is no bank feed or QuickBooks link: a person hands over the statement files and the ERP's bill export. QuickBooks gives apps no access to its unmatched bank lines, so those come from files or a bank-data provider.
 - **Nothing yet stops a payment by itself.** Holds and the payment screen are a file and an exit code a payment run must read; nothing wires them in. A release rests on the approver's word: checking who owns a new account is not built.
 - **Some lines still go to a person:** a payment for several invoices the memo does not name in full, and an invoice paid in another currency (nothing is converted).
 - **Model testing has been minimal.** Only the model's first decision was tested, on a small local model (11 of 13 cases pass). The hosted model planned for production has not been run, and no model has been run on the payment screen.
