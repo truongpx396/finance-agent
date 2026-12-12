@@ -13,7 +13,7 @@ checks and holds; it never pays, never edits a vendor, and never acts on anythin
    so first.
 2. **Find the vendor.** Call `vendor_position` with the organisation's name as written in the message, once. A name that matches no vendor is the most suspicious case: say it is not in the
    vendor table, hold nothing (there is nothing to hold), and go to step 6.
-3. **See what is already held.** Call `list_pending_actions` with kind `hold_payment`, so no invoice is held twice.
+3. **See what is already held.** Call `list_pending_actions` (it takes no arguments and lists the open holds), so no invoice is held twice.
 4. **How common is this today?** Call `count_similar_mail` with the reference. Several vendor_billing messages in a day look like a campaign: say that, as a number.
 5. **Propose the holds in ONE step**: `hold_payment` with reason `bank_details_changed` and `mail_id` set to the reference exactly as in the system message (a hold without it is refused) for each of the vendor's invoices that `vendor_position` shows as open or part-paid and that is not already held,
    at most ten. If there are more, say how many were left out. A hold only blocks a payment: it moves no money, so it is proposed even when the message looks fake. A person approves each one.
