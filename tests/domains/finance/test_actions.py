@@ -5,6 +5,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
+from app.core.reconciliation import Invoice, InvoiceKind
 from app.core.tool_runtime import NO_CTX_REFUSAL
 from app.domains.finance import usecases
 from app.domains.finance.action_tools import (
@@ -179,3 +180,13 @@ async def test_the_read_tool_answers_through_the_registry_and_every_tool_refuses
 async def test_a_blank_or_oversized_id_is_rejected_by_the_schema(bad):
     with pytest.raises(ValidationError):
         await post_match.ainvoke({"name": "post_match", "args": bad, "id": "call-1", "type": "tool_call"}, config=CONFIG)
+
+
+async def test_a_credit_note_cannot_be_held_because_nothing_is_paid_on_it(ledger, actions):
+    credit = Invoice("CN-1", "acme", "CN-0001", Decimal("300.00"), "USD", InvoiceKind.CREDIT_NOTE)
+    await ledger.import_ledger("ecorp", {}, [credit], [], [])
+
+    out = await usecases.hold_payment("ecorp", "controller", "CN-1", "bank_details_changed", "call-1")
+
+    assert out.status == "refused" and "credit note" in out.why
+    assert actions.rows == []

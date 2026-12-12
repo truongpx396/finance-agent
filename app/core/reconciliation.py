@@ -17,13 +17,25 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 
-# Decimal places a currency's amounts carry. A VND amount with a fraction is a bad row, not a rounding to do.
-CURRENCY_EXPONENT: Mapping[str, int] = {"USD": 2, "SGD": 2, "VND": 0}
+# Decimal places a currency's amounts carry (ISO 4217 minor units, checked against SIX's list of 2026-09-17). A VND or JPY amount with a fraction is a bad row, not a
+# rounding to do. A currency is here only if the ledger can hold it: `fin_*.amount` is NUMERIC(20, 2), so the 3-decimal ones (BHD, IQD, JOD, KWD, LYD, OMR, TND) are left out
+# rather than silently rounded; a row in any currency not listed is excluded and reported. Adding one is a line here and a line in FEE_TOLERANCE_CAP (a test holds them equal).
+CURRENCY_EXPONENT: Mapping[str, int] = {
+    "USD": 2, "EUR": 2, "GBP": 2, "CHF": 2, "CAD": 2, "AUD": 2, "NZD": 2, "SGD": 2, "HKD": 2, "CNY": 2, "INR": 2, "SEK": 2, "NOK": 2,
+    "DKK": 2, "PLN": 2, "CZK": 2, "MXN": 2, "BRL": 2, "ZAR": 2, "AED": 2, "THB": 2, "MYR": 2, "PHP": 2, "JPY": 0, "KRW": 0, "VND": 0,
+}  # fmt: skip
 
 # A payment short of its invoice by at most this share (and at most the cap below) is read as a bank fee or an FX rounding netted off, not a partial payment.
 # Bigger shortfalls are partial payments. Both are flagged for a person; the numbers are policy, not mathematics.
 FEE_TOLERANCE_PCT = Decimal("0.015")
-FEE_TOLERANCE_CAP: Mapping[str, Decimal] = {"USD": Decimal(50), "SGD": Decimal(70), "VND": Decimal(1_200_000)}
+# The cap is about 50 USD in each currency at rounded rates: a deployment sets its own.
+FEE_TOLERANCE_CAP: Mapping[str, Decimal] = {
+    code: Decimal(cap)
+    for code, cap in {
+        "USD": 50, "EUR": 45, "GBP": 40, "CHF": 45, "CAD": 70, "AUD": 75, "NZD": 85, "SGD": 70, "HKD": 400, "CNY": 350, "INR": 4_300, "SEK": 500, "NOK": 500,
+        "DKK": 330, "PLN": 200, "CZK": 1_100, "MXN": 900, "BRL": 300, "ZAR": 900, "AED": 185, "THB": 1_700, "MYR": 230, "PHP": 2_900, "JPY": 7_500, "KRW": 70_000, "VND": 1_200_000,
+    }.items()
+}  # fmt: skip
 
 # A counterparty that is not in the alias table is taken for a vendor only when it is close to exactly one of them.
 FUZZY_MIN_RATIO = 0.88
@@ -35,6 +47,16 @@ _NAME_NOISE = frozenset({"corp", "corporation", "ltd", "limited", "co", "inc", "
 
 class RowError(ValueError):
     """One bank row cannot be read; the message is what the data-quality report says."""
+
+
+class Direction(StrEnum):
+    OUT = "out"  # a payment the company made
+    IN = "in"  # money that came in: a vendor's refund, a customer's receipt. The amount stays positive; the direction says which way it moved.
+
+
+class InvoiceKind(StrEnum):
+    INVOICE = "invoice"
+    CREDIT_NOTE = "credit_note"  # a vendor's credit (QuickBooks's VendorCredit): it reduces what is owed and is never itself paid, so no payment is matched to it
 
 
 class Outcome(StrEnum):
@@ -67,16 +89,21 @@ class Invoice:
     number: str
     amount: Decimal
     currency: str
+    kind: InvoiceKind = InvoiceKind.INVOICE
+    issued: date | None = None  # the ERP's own dates (QuickBooks's TxnDate and DueDate); None where the source has none
+    due: date | None = None
 
 
 @dataclass(frozen=True)
 class BankLine:
-    id: str
+    id: str  # unique in the tenant: an importer qualifies the bank's own id with the account when two accounts number their lines alike
     posted: date
     amount: Decimal
     currency: str
     memo: str
     counterparty: str
+    direction: Direction = Direction.OUT
+    account: str = "main"
 
 
 @dataclass(frozen=True)
@@ -116,8 +143,19 @@ def parse_amount(raw: str, currency: str, fmt: SourceFormat) -> Decimal:
     if value != value.quantize(step):
         raise RowError(f"amount {raw!r} has more decimals than {currency} allows")
     if value <= 0:
-        raise RowError(f"amount {raw!r} is not a payment")
+        raise RowError(f"amount {raw!r} is not above zero (the direction column says which way money moved, never the sign)")
     return value.quantize(step)
+
+
+def parse_direction(raw: str) -> Direction:
+    """A row without a direction is a payment out: the sign of an amount means debit on one bank and credit on another, so it is never read as one."""
+    text = raw.strip().lower()
+    if not text:
+        return Direction.OUT
+    try:
+        return Direction(text)
+    except ValueError:
+        raise RowError(f"direction {raw!r} is not in or out") from None
 
 
 def parse_date(raw: str, fmt: SourceFormat) -> date:
@@ -128,7 +166,7 @@ def parse_date(raw: str, fmt: SourceFormat) -> date:
 
 
 def clean_bank_rows(source: str, rows: Iterable[Mapping[str, str]]) -> CleanResult:
-    """Rows as a bank wrote them (`id`, `date`, `amount`, `currency`, `memo`, `counterparty`) to `BankLine`s; a row that cannot be read is reported, not repaired."""
+    """Rows as a bank wrote them (`id`, `date`, `amount`, `currency`, `memo`, `counterparty`, and optionally `direction` and `account`) to `BankLine`s; a row that cannot be read is reported, not repaired."""
     fmt = SOURCE_FORMATS[source]
     lines: list[BankLine] = []
     rejected: list[tuple[str, str]] = []
@@ -142,6 +180,8 @@ def clean_bank_rows(source: str, rows: Iterable[Mapping[str, str]]) -> CleanResu
                     currency=row["currency"],
                     memo=row["memo"].strip(),
                     counterparty=row["counterparty"].strip(),
+                    direction=parse_direction(row.get("direction", "")),
+                    account=row.get("account", "").strip() or "main",
                 )
             )
         except RowError as err:
@@ -203,9 +243,9 @@ def memo_invoice_keys(memo: str) -> list[int]:
 
 def find_duplicate_invoices(invoices: Iterable[Invoice]) -> list[tuple[Invoice, ...]]:
     """Invoices of one vendor with the same number, currency and amount, written however: the same bill entered twice (once from the PDF, once from the statement)."""
-    groups: dict[tuple[str, int | None, str, Decimal], list[Invoice]] = defaultdict(list)
+    groups: dict[tuple[str, int | None, InvoiceKind, str, Decimal], list[Invoice]] = defaultdict(list)
     for inv in invoices:
-        groups[(inv.vendor, invoice_key(inv.number), inv.currency, inv.amount)].append(inv)
+        groups[(inv.vendor, invoice_key(inv.number), inv.kind, inv.currency, inv.amount)].append(inv)  # a credit note for a bill's amount is not that bill entered twice
     return [tuple(g) for key, g in sorted(groups.items(), key=lambda kv: kv[1][0].id) if len(g) > 1 and key[1] is not None]
 
 
@@ -224,7 +264,7 @@ def reconcile(
     lines: Iterable[BankLine], invoices: Iterable[Invoice], vendors: VendorDirectory, *, fee_pct: Decimal = FEE_TOLERANCE_PCT
 ) -> list[Decision]:
     """One decision per line, in posting order. Never raises on a line it cannot place: that is an `UNMATCHED` with the reason."""
-    all_invoices = list(invoices)
+    all_invoices = [inv for inv in invoices if inv.kind is InvoiceKind.INVOICE]  # a credit note is never paid, so no payment is matched to one
     by_key: dict[int, list[Invoice]] = defaultdict(list)
     for inv in all_invoices:
         key = invoice_key(inv.number)
@@ -241,6 +281,8 @@ def _unmatched(line: BankLine, reason: str) -> Decision:
 def _decide(
     line: BankLine, invoices: list[Invoice], by_key: dict[int, list[Invoice]], vendors: VendorDirectory, ledger: _Ledger, fee_pct: Decimal
 ) -> Decision:
+    if line.direction is Direction.IN:
+        return _unmatched(line, f"{line.amount} {line.currency} came in from {line.counterparty!r}: money in never settles an invoice, so a refund or a receipt is placed by a person")
     resolved = vendors.resolve(line.counterparty)
     keys = memo_invoice_keys(line.memo)
     if len(keys) > 1:
@@ -277,6 +319,9 @@ def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, fee_pct: D
             f"{inv.number} was already settled by {ledger.settled_by[inv.id]}; this is a second payment of {line.amount} {line.currency}",
             needs_review=True,
         )  # fmt: skip
+    early = inv.issued is not None and line.posted < inv.issued  # paid before the invoice existed: a wrong match, a backdated invoice or a prepayment, not the rules' to settle quietly
+    if early:
+        rule += f" (paid {line.posted}, before the invoice was issued {inv.issued})"
     remaining = ledger.remaining(inv)
     if line.amount > remaining:
         return _unmatched(line, f"{rule}, but {line.amount} is more than the {remaining} still open on {inv.number}")
@@ -286,8 +331,8 @@ def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, fee_pct: D
         ledger.paid[inv.id] = inv.amount
         earlier = inv.amount - remaining
         suffix = f" (completes it: {earlier} was paid before)" if earlier else ""
-        return Decision(line.id, Outcome.MATCHED, (inv.id,), f"{rule}; amount equals the open {remaining} {inv.currency}{suffix}", needs_review=not vendor_in_table)
-    if shortfall <= min(remaining * fee_pct, FEE_TOLERANCE_CAP[inv.currency]):
+        return Decision(line.id, Outcome.MATCHED, (inv.id,), f"{rule}; amount equals the open {remaining} {inv.currency}{suffix}", needs_review=not vendor_in_table or early)
+    if shortfall <= min(remaining * fee_pct, FEE_TOLERANCE_CAP.get(inv.currency, Decimal(0))):  # no cap listed: no fee tolerance, so a partial a person looks at
         ledger.settled_by[inv.id] = line.id
         ledger.paid[inv.id] = inv.amount
         return Decision(

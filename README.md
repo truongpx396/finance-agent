@@ -108,7 +108,7 @@ The dev chat model is hosted (a Google AI Studio key in `.env`; `CHAT_MODEL=chat
 cp .env.example .env                                # then the keys it asks for
 make up                                             # Postgres, Redis, Qdrant, LiteLLM, Langfuse, ...
 # `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
-make finance-load TENANT=ecorp                      # replaces that tenant's ledger with the seeded month
+make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
 make finance-close ARGS=--dry-run                   # what the nightly close would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
 make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent
@@ -157,7 +157,7 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 |---|---|
 | `app/core/reconciliation.py` | The matching rules: pure, standard library only |
 | `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
-| `postgres-init/39-finance-ledger.sql` | The `fin_*` tables (re-runnable; `make appdata-migrate` applies it to an existing database) |
+| `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` · `43-finance-statements-and-periods.sql` | The `fin_*` tables, the direction, account, kind and dates added to them, and the bank statements and signed-off months (re-runnable; `make appdata-migrate` applies them to an existing database) |
 | `scripts/tools/finance_sample.py` · `finance_load.py` | The seeded month and its score · the loader (`make finance-load`) |
 | `tests/core/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
 | `docs/FINANCE_CLOSE.md` · `docs/ORIGIN.md` | What is built and what is not · where this repository comes from |

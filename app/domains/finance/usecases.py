@@ -7,6 +7,7 @@ line up to the period's end, because a payment's meaning depends on the ones bef
 invoice and a line; what the rules did with them, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
 key is built here from the kind, the invoice and the line, so the same decision lands once however many times it is proposed (Principle IV).
 """
+import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -19,12 +20,27 @@ from app.core.reconciliation import (
     BankLine,
     Decision,
     Invoice,
+    InvoiceKind,
     Outcome,
     VendorDirectory,
     find_duplicate_invoices,
     reconcile,
 )
-from app.domains.finance.ports import PendingAction, action_store, ledger_store
+from app.core.statements import (
+    PeriodState,
+    Statement,
+    months_between,
+    period_of,
+    statement_refusal,
+)
+from app.domains.finance.ports import (
+    ImportResult,
+    PendingAction,
+    PeriodStateError,
+    StatementRefusedError,
+    action_store,
+    ledger_store,
+)
 
 
 @dataclass(frozen=True)
@@ -66,9 +82,10 @@ def amount_by_currency(result: PeriodResult, decisions: Sequence[Decision]) -> d
 
 
 def invoice_balances(result: PeriodResult) -> dict[str, tuple[str, Decimal]]:
-    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end."""
-    owed = {inv.id: (inv.amount) for inv in result.invoices}
-    state = {inv.id: "open" for inv in result.invoices}
+    """`invoice id -> (settled | partial | open, still owed)` after every line up to the period's end. A credit note is not here: it is not owed, and nothing is paid against it."""
+    payable = [inv for inv in result.invoices if inv.kind is InvoiceKind.INVOICE]
+    owed = {inv.id: (inv.amount) for inv in payable}
+    state = {inv.id: "open" for inv in payable}
     for d in result.all_decisions:
         for invoice_id in d.invoice_ids:
             if d.outcome in (Outcome.MATCHED, Outcome.FEE_NETTED):
@@ -78,6 +95,58 @@ def invoice_balances(result: PeriodResult) -> dict[str, tuple[str, Decimal]]:
     return {inv_id: (state[inv_id], owed[inv_id]) for inv_id in state}
 
 
+async def import_ledger(
+    tenant: str,
+    vendors: Mapping[str, Sequence[str]],
+    invoices: Sequence[Invoice],
+    lines: Sequence[BankLine],
+    rejected: Sequence[tuple[str, str, str]],
+) -> ImportResult:
+    """The way a real statement or ERP export comes in: it adds what is new and deletes nothing, so a rerun, or an export that overlaps the last one, adds nothing twice and an
+    open action never loses the row it points at. An alias already stored under one vendor and now offered under another is refused, as inside one batch (`VendorDirectory`)."""
+    store = ledger_store.get()
+    merged = {vendor: list(names) for vendor, names in (await store.vendor_names(tenant)).items()}
+    for vendor, names in vendors.items():
+        merged.setdefault(vendor, []).extend(name for name in names if name not in merged[vendor])
+    VendorDirectory(merged)
+    return await store.import_ledger(tenant, vendors, invoices, lines, rejected)
+
+
+async def import_statement(
+    tenant: str, statement: Statement, lines: Sequence[BankLine], unreadable: Sequence[tuple[str, str, str]] = ()
+) -> ImportResult:
+    """A bank statement comes in only if its lines explain its balances exactly (`statement_refusal`: opening plus the lines' movement equals closing, every line on its account,
+    currency and days, no row that could not be read). One that does not is refused whole, with the reason, and nothing is stored: a month reconciled on a file with a line missing
+    is reconciled on sand. The lines then go in as `import_ledger`'s do (idempotent on the bank's ids), with the statement's balances kept as the proof it was checked."""
+    reason = statement_refusal(statement, lines, len(unreadable))
+    if reason is not None:
+        raise StatementRefusedError(reason)
+    return await ledger_store.get().import_statement(tenant, statement, lines)
+
+
+_MONTH = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+
+
+async def set_period_state(tenant: str, period: str, target: PeriodState, changed_by: str) -> None:
+    """A person's step on a month's sign-off (open, reconciled, locked), with who took it. Not a tool of the agent: signing off is a person's act, so the model has no way to do it."""
+    if not _MONTH.match(period):
+        raise PeriodStateError(f"{period!r} is not a month written YYYY-MM")
+    if not changed_by.strip():
+        raise PeriodStateError("a change of state records who made it")
+    await ledger_store.get().set_period_state(tenant, period, target.value, changed_by.strip())
+
+
+async def signed_off_months(tenant: str) -> dict[str, str]:
+    """`month -> reconciled | locked` for every month a person has signed off; a month not listed is open."""
+    return await ledger_store.get().period_states(tenant)
+
+
+async def month_states(tenant: str, first: date, last: date) -> list[tuple[str, str]]:
+    """Each month a range touches and its state; a month nobody signed off is open."""
+    stored = await ledger_store.get().period_states(tenant)
+    return [(month, stored.get(month, PeriodState.OPEN.value)) for month in months_between(first, last)]
+
+
 async def load_ledger(
     tenant: str,
     vendors: Mapping[str, Sequence[str]],
@@ -85,7 +154,8 @@ async def load_ledger(
     lines: Sequence[BankLine],
     rejected: Sequence[tuple[str, str, str]],
 ) -> None:
-    """The loader's way in (a script today, an ERP integration later): the tenant's ledger is replaced whole, so a rerun leaves the same rows."""
+    """The development loader's way in: the tenant's ledger is replaced whole, so a rerun leaves the same rows. Refused while an open action points at a row the new ledger lacks
+    (`LedgerInUseError`); real data comes in through `import_ledger`."""
     VendorDirectory(vendors)  # an alias listed under two vendors is refused here, not found by a wrong match later
     await ledger_store.get().replace_ledger(tenant, vendors, invoices, lines, rejected)
 
@@ -140,6 +210,10 @@ async def post_match(tenant: str, principal: str, invoice_id: str, bank_line_id:
         return _refused(f"The rules did not pair bank line {bank_line_id} with invoice {invoice_id}.")
     if decision.outcome not in (Outcome.MATCHED, Outcome.FEE_NETTED):
         return _refused(f"The rules placed bank line {bank_line_id} as {decision.outcome.value}, which is not a match to post; a person resolves it.")
+    month = period_of(result.lines[bank_line_id].posted)
+    state = (await ledger_store.get().period_states(tenant)).get(month, PeriodState.OPEN.value)
+    if state != PeriodState.OPEN.value:
+        return _refused(f"Bank line {bank_line_id} is dated in {month}, which is {state}: a signed-off month does not change, so nothing is posted to it.")
     return await _record(tenant, principal, ActionKind.POST_MATCH, invoice, bank_line_id, decision.outcome.value, invoice.amount, tool_call_id)
 
 
@@ -153,6 +227,8 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
     invoice = next((i for i in result.invoices if i.id == invoice_id), None)
     if invoice is None:
         return _refused(f"There is no invoice {invoice_id} in this tenant's ledger.")
+    if invoice.kind is InvoiceKind.CREDIT_NOTE:
+        return _refused(f"{invoice_id} is a credit note, not a bill: there is nothing to pay on it, so a hold would block nothing.")
     state, owed = invoice_balances(result)[invoice_id]
     if state == "settled":
         return _refused(f"Invoice {invoice_id} is already settled, so a hold would block nothing; if it was paid twice, find_duplicate_payments shows it.")
