@@ -258,6 +258,12 @@ class TestCsv:
         parsed = parse_statement_csv(text, _options(negative_is=Direction.OUT, opening=Decimal("1000.00"), closing=Decimal("1300.00")))
         assert parsed.unread and parsed.unread[0][0] == "row 2" and "missing, doubled or out of order" in parsed.unread[0][1]
 
+    def test_a_broken_chain_with_no_balances_given_says_so_and_not_that_the_file_has_none(self):
+        text = "Date;Amount;Description;Balance\n02/11/2026;500,00;a;1.500,00\n05/11/2026;-200,00;b;1.250,00\n"
+        with pytest.raises(StatementFileError, match=r"running balances do not follow.*row 2.*missing, doubled or out of order") as caught:
+            parse_statement_csv(text, _options(negative_is=Direction.OUT))
+        assert "does not state its balances" not in str(caught.value)
+
     def test_a_csv_with_no_balances_at_all_cannot_be_checked(self):
         with pytest.raises(StatementFileError, match="does not state its balances"):
             parse_statement_csv("Date;Amount;Description\n02/11/2026;5,00;a\n", _options(negative_is=Direction.OUT))

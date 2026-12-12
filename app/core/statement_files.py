@@ -500,17 +500,21 @@ def parse_statement_csv(text: str, options: CsvOptions) -> ParsedStatement:
     if not kept and not unread:
         raise StatementFileError("the file has no money movement")
     opening, closing = options.opening, options.closing
+    chain_problem = ""
     if kept and not unread and all(balance is not None for _, _, balance in kept):
         pairs = [(move, balance) for _, move, balance in kept if balance is not None]
         broken = _chain_break(pairs)
         if broken is not None and _chain_break(pairs[::-1]) is None:
             kept, pairs, broken = kept[::-1], pairs[::-1], None  # a newest-first export
         if broken is not None:
-            unread.append((f"row {broken}", f"the running balance {pairs[broken - 1][1]} is not the one before plus this line's {pairs[broken - 1][0]}: a line is missing, doubled or out of order"))
+            chain_problem = f"the running balance {pairs[broken - 1][1]} is not the one before plus this line's {pairs[broken - 1][0]}: a line is missing, doubled or out of order"
+            unread.append((f"row {broken}", chain_problem))
         else:
             opening = opening if opening is not None else pairs[0][1] - pairs[0][0]
             closing = closing if closing is not None else pairs[-1][1]
     if opening is None or closing is None:
+        if chain_problem:  # the file has balances and they disagree with its lines: say that, not that it has none
+            raise StatementFileError(f"the running balances do not follow from the lines (row {broken}): {chain_problem}; or give the opening and the closing balance")
         raise StatementFileError("a CSV does not state its balances: give the opening and the closing balance, or use an export that has a running-balance column")
     lines = _dedupe([line for line, _, _ in kept])
     days = [ln.posted for ln in lines]
