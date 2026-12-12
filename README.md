@@ -24,7 +24,7 @@ Deterministic code computes every figure, a model explains the exceptions, and a
 
 ## ▶️ Run the demo
 
-The meeting brief is [docs/BRIEF.md](docs/BRIEF.md), and the 60-minute script is [docs/DEMO.md](docs/DEMO.md).
+The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). What each part of the demo shows, and the problems planted in its data, are in [docs/DEMO.md](docs/DEMO.md).
 
 ```bash
 # 1. The data and its problems. Needs only Python 3.13 and no services.
