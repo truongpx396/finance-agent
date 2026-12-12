@@ -118,17 +118,6 @@ async def test_the_daily_count_is_one_persons_holds_in_one_tenant_since_a_time(m
     assert params == ["ecorp", "controller", since] and "status" not in sql, "a released hold still counts"
 
 
-async def test_completing_changes_only_open_matches_of_this_tenant_and_passes_the_ids_as_a_list(monkeypatch):
-    conn = _Connection([(4,), (1,)])
-    _bind(monkeypatch, conn)
-
-    assert await store.complete_actions("ecorp", (1, 4), "finance", "QBO-7") == [1, 4]
-
-    [(sql, params)] = conn.statements
-    assert "SET status = 'done'" in sql and "kind = 'post_match'" in sql and "status = 'open'" in sql and "tenant = %s" in sql and "id = ANY(%s)" in sql
-    assert params == ["finance", "QBO-7", "ecorp", [1, 4]]
-
-
 async def test_the_span_is_asked_for_one_tenant_and_an_empty_ledger_is_none(monkeypatch):
     conn = _Connection([(date(2026, 11, 11), date(2026, 11, 30))], [(None, None)])
     _bind(monkeypatch, conn)

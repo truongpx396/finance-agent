@@ -30,11 +30,11 @@ def test_every_finance_tool_only_reads_and_the_manifest_offers_it():
 async def test_the_summary_states_the_planted_counts_and_where_they_came_from(ledger):
     out = await reconciliation_summary.ainvoke(NOVEMBER, config=CONFIG)
 
-    assert "Bank lines in the period: 94: 85 matched, 1 partial, 2 fee_netted, 1 duplicate, 5 unmatched." in out
-    assert "3,210.00 SGD; 2,690.15 USD; 17,500,000 VND" in out
+    assert "Bank lines in the period: 98: 88 matched, 3 partial, 2 duplicate, 5 unmatched." in out
+    assert "3,210.00 EUR; 17,500,000 JPY; 5,340.15 USD" in out
     assert "Invoices entered twice in the ERP: 1." in out
     assert "Rows excluded when the ledger was loaded: 2" in out
-    assert "Source: fin_bank_lines (94 lines up to 2026-11-30" in out
+    assert "Source: fin_bank_lines (98 lines up to 2026-11-30" in out
 
 
 async def test_every_tool_refuses_without_a_verified_context(ledger):
@@ -61,7 +61,7 @@ async def test_the_exceptions_say_why_and_a_person_is_asked_about_exactly_the_fl
     out = await list_exceptions.ainvoke(NOVEMBER, config=CONFIG)
 
     assert out.startswith("Period: 2026-11-01 to 2026-11-30 (")
-    assert "10 line(s) of kind review between 2026-11-01 and 2026-11-30." in out
+    assert "11 line(s) of kind review between 2026-11-01 and 2026-11-30." in out
     assert "the memo names 2 invoices (106, 107)" in out
     assert "was already settled by" in out
     assert "the payer is initech and it belongs to acme" in out  # a payment naming another vendor's invoice is not matched on the number alone
@@ -80,7 +80,7 @@ async def test_one_kind_can_be_asked_for_and_nothing_found_says_so(ledger):
 async def test_duplicate_payments_name_the_first_payment_and_the_amount_at_stake(ledger):
     out = await find_duplicate_payments.ainvoke(NOVEMBER, config=CONFIG)
 
-    assert "Paid twice between 2026-11-01 and 2026-11-30: 1 payment(s), 3,210.00 SGD that may be recoverable." in out
+    assert "Paid twice between 2026-11-01 and 2026-11-30: 2 payment(s), 3,210.00 EUR; 2,650.00 USD that may be recoverable." in out
     assert "already paid by " in out
     assert "Invoices entered twice in the ERP (whole ledger, not only the period): 1." in out
 

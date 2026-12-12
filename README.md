@@ -25,7 +25,7 @@ Deterministic code computes every figure, a model explains the exceptions, and a
 ## 🎯 What it is for
 
 At month end a finance team matches every line of the bank statement to an invoice in the ERP. Most lines clear on an exact rule; the rest (a payer who wrote `42` for `INV-0042`,
-a fee netted off a payment, one transfer for two invoices, the same bill paid twice) eat the accountants' days. This project reads a tenant's ledger and tells an accountant or a
+a payment short of its invoice, one transfer for two invoices, the same bill paid twice) eat the accountants' days. This project reads a tenant's ledger and tells an accountant or a
 controller where a period stands and what needs a person.
 
 The one rule the design is built around: **the model never produces or changes a number.** A typed tool computes each figure from the ledger with rules a person can read; the model
@@ -42,7 +42,7 @@ question ──► model picks a typed, read-only tool ──► tool reads the 
 
 | | |
 |---|---|
-| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`post_match`, `hold_payment`) in a pending-actions table, the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
+| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`hold_payment`, `release_hold`) in a pending-actions table, the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
 | **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or bank-feed connector |
 | **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or bank-feed integration (the ledger is loaded by a script) |
 
@@ -56,9 +56,8 @@ read and correct, and an exact amount. Every decision carries the sentence that 
 | Outcome | Meaning |
 |---|---|
 | `matched` | Number and amount agree. Flagged for review when the payer's name was only *close* to one in the vendor table |
-| `partial` | Less than the open amount, by more than a bank fee could explain: the rest is still owed |
-| `fee_netted` | Short by at most 1.5% of the invoice and a per-currency cap: a fee or FX rounding netted off. Policy numbers (`FEE_TOLERANCE_PCT`, `FEE_TOLERANCE_CAP`), always flagged |
-| `duplicate` | A second payment of an invoice already settled |
+| `partial` | Less than the open amount: the rest is still owed. The reason is a hint for a person to confirm, never a settlement: the shortfall equals a credit note of the vendor's, or is 1, 2, 3 or 5% of the invoice (an early-payment discount) |
+| `duplicate` | A second payment of an invoice already settled, or one of the same amount to a vendor within 14 days with no invoice number ("possibly a second payment of it") |
 | `unmatched` | No rule could place it: one transfer for several invoices, two open invoices of one amount, an overpayment, a payer other than the invoice's vendor, an unknown payer |
 
 The seeded month plants the problems real statements have, and the cleaning step reports what it left out (`bank_b: 2 of 48 rows excluded: B-BAD1 (amount is missing); …`) instead of repairing it:
@@ -66,15 +65,17 @@ The seeded month plants the problems real statements have, and the cleaning step
 | Planted | Handled by |
 |---|---|
 | Two banks, `2026-11-03` and `03/11/2026`, `1,240.50` and `1.240,50` | A per-source format table, written down; never guessed |
-| VND amounts with no decimals; a few cents of FX difference | Currency exponents; the fee allowance |
-| `ACME CORP`, `ACME CORPORATION LTD`, `ACME CORP SG`, a misspelt `GLOBEX SNGAPORE` | The vendor table, then a close-match fallback that is flagged for review |
+| Yen amounts with no decimals; euro and dollar vendors in one month | Currency exponents; totals per currency, never added across |
+| `ACME CORP`, `ACME CORPORATION LTD`, `ACME CORP US`, a misspelt `GLOBEX GERMNY` | The vendor table, then a close-match fallback that is flagged for review |
 | A memo the bank cut to `INV 00`; a payment with no invoice number | Vendor plus exact amount, only when one open invoice fits |
-| The same bill entered twice in the ERP (`INV-0114` and `114`); a bill paid twice | `find_duplicate_invoices`; the `duplicate` outcome |
+| The same bill entered twice in the ERP (`INV-0114` and `114`); a bill paid twice, once with no invoice number | `find_duplicate_invoices`; the `duplicate` outcome |
+| Two invoices of one year and one amount (`INV-2026-0114`, `INV-2026-0115`) | The whole number is the reference, so the year is never the number |
+| A payment 2% short; a payment short by a credit note | `partial` with the likely reason as a hint; the invoice stays open |
 | A payment naming another vendor's invoice | Refused, with the owner named |
 
 ### What the score does and does not show
 
-`python -m scripts.tools.finance_sample` prints precision and recall per outcome on the seeded month: 1.00 on all five. **That is a regression guard, not an accuracy claim.** The data was written
+`python -m scripts.tools.finance_sample` prints precision and recall per outcome on the seeded month: 1.00 on all four. **That is a regression guard, not an accuracy claim.** The data was written
 by the same hand as the rules, so it shows the rules still do what they were written to do. What would measure accuracy is a pilot that runs beside the team's manual reconciliation for one close and counts where the two disagree.
 
 ## 🛠️ The tools
@@ -109,7 +110,7 @@ cp .env.example .env                                # then the keys it asks for
 make up                                             # Postgres, Redis, Qdrant, LiteLLM, Langfuse, ...
 # `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
 make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
-make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV for the payment run; `journal` is the recorded matches for the ERP, `done` says the ERP took them
+make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for the payment run to skip
 make finance-close ARGS=--dry-run                   # what the nightly close would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
 make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent
@@ -125,7 +126,7 @@ From the [constitution](.specify/memory/constitution.md), whose non-negotiable p
 because the data is a company's bank lines.
 
 - 🏢 **Tenant isolation fails closed.** The tenant comes from the verified request, never from message text or a tool argument; every `fin_*` statement names it, and a test proves another tenant's agent reads nothing.
-- ✋ **Approval is mandatory.** Every tool declares `read_only`, `mutating` or `outward`; a write or an outward call pauses for a person. The finance reads are `read_only`; `post_match` and `hold_payment` are `mutating`, wait for an approver, and are never auto-approvable.
+- ✋ **Approval is mandatory.** Every tool declares `read_only`, `mutating` or `outward`; a write or an outward call pauses for a person. The finance reads are `read_only`; `hold_payment` and `release_hold` are `mutating`, wait for an approver, and are never auto-approvable.
 - 1️⃣ **A write happens once.** Mutating tools run through `app/core/tool_idempotency.py::idempotent` and a row-level unique key, so a retried or replayed call posts nothing twice. A match or a hold is also keyed by the decision itself (kind, invoice, line), so a replayed turn under a new call id records nothing new.
 - 🪪 **A bank-detail email never changes where a vendor is paid.** The watcher's fraud checks run first; the playbook only holds the vendor's unsettled invoices and tells the controller to confirm by phone on the number already on file. No tool edits a vendor.
 - 🔢 **Figures come from tools.** An answer that states a number no tool returned this turn is sent back, and replaced if it repeats; the tools add up amounts per currency, so a total is a result and not a guess.

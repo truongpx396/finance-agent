@@ -1,6 +1,5 @@
 """A fake for `ActionStore` (`app/domains/finance/ports.py`): refuses an insert under the same two keys the SQL's constraints do (`tool_call_id`, and `(tenant, idempotency_key)`),
 and scopes every read by tenant."""
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -12,7 +11,6 @@ class InMemoryActionStore:
         self.rows: list[tuple[str, PendingAction, str, str]] = []  # (tenant, action, idempotency_key, tool_call_id): every row, whatever its status
         self.status: dict[int, str] = {}  # id -> open | released | done; absent is open
         self.released: dict[int, tuple[str, str]] = {}  # id -> (released_by, why)
-        self.completed: dict[int, tuple[str, str]] = {}  # id -> (completed_by, ERP ref)
 
     async def record_action(
         self,
@@ -50,12 +48,3 @@ class InMemoryActionStore:
 
     async def holds_proposed_since(self, tenant: str, principal: str, since: datetime) -> int:
         return sum(1 for owner, a, _, _ in self.rows if owner == tenant and a.kind == "hold_payment" and a.proposed_by == principal and (a.created_at or since) >= since)
-
-    async def complete_actions(self, tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
-        done = []
-        for owner, a, _, _ in self.rows:
-            if owner == tenant and a.kind == "post_match" and a.id in ids and self.status.get(a.id, "open") == "open":
-                self.status[a.id] = "done"
-                self.completed[a.id] = (completed_by, ref)
-                done.append(a.id)
-        return sorted(done)

@@ -19,7 +19,7 @@ def test_precision_and_recall_per_outcome():
     sample, _, decisions = run()
     report = score(decisions, sample.truth)
     assert {name: (r["precision"], r["recall"]) for name, r in report.items()} == {o.value: (1.0, 1.0) for o in Outcome}
-    assert {name: r["lines"] for name, r in report.items()} == {"matched": 85, "partial": 1, "fee_netted": 2, "duplicate": 1, "unmatched": 5}
+    assert {name: r["lines"] for name, r in report.items()} == {"matched": 88, "partial": 3, "duplicate": 2, "unmatched": 5}
 
 
 def test_a_wrong_invoice_does_not_count_as_a_hit():
@@ -33,7 +33,7 @@ def test_unreadable_rows_are_reported_and_leave_no_decision():
     sample, cleaned, decisions = run()
     assert [rid for c in cleaned for rid, _ in c.rejected] == ["B-BAD1", "B-BAD2"]
     assert {d.line_id for d in decisions}.isdisjoint({"B-BAD1", "B-BAD2"})
-    assert sum(len(c.lines) for c in cleaned) == len(decisions) == 94
+    assert sum(len(c.lines) for c in cleaned) == len(decisions) == 98
 
 
 def test_most_lines_clear_without_a_person_and_the_rest_say_why():
@@ -46,3 +46,14 @@ def test_most_lines_clear_without_a_person_and_the_rest_say_why():
 def test_the_erp_double_entry_is_found_and_the_data_is_reproducible():
     assert len(find_duplicate_invoices(build().invoices)) == 1
     assert build().rows == build().rows
+
+
+def test_the_planted_traps_each_get_the_answer_a_bookkeeper_would_give():
+    """The year-prefixed pair, the discount, the credit note and the no-memo second payment are the cases the first version of the rules got wrong or could not say."""
+    sample, _, decisions = run()
+    by_line = {d.line_id: d for d in decisions}
+    outcomes = {truth_line: (d.outcome, d.invoice_ids) for truth_line, d in by_line.items() if d.invoice_ids and d.invoice_ids[0] in {"ERP-201", "ERP-202", "ERP-117"}}
+    assert sorted(o for o, _ in outcomes.values()) == sorted([Outcome.MATCHED, Outcome.MATCHED, Outcome.MATCHED, Outcome.DUPLICATE])
+    reasons = " | ".join(d.reason for d in decisions if d.outcome is Outcome.PARTIAL)
+    assert "2% of the invoice" in reasons and "credit note CN-0116" in reasons
+    assert [i.number for g in find_duplicate_invoices(sample.invoices) for i in g] == ["INV-0114", "114"]  # INV-2026-0114 and -0115 are not entered twice
