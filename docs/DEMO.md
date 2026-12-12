@@ -1,8 +1,8 @@
 # Demo script
 
-About ten minutes, in parts that each stand alone. Part A needs nothing running and was run for this script (rerun 2026-12-12 on the code of PRs #12 and #13: same numbers). Parts B to D need the dev stack and a model and **have not been rehearsed**: do that once before the day, and keep Part A and the fallbacks ready.
+About ten minutes, in parts that each stand alone. Part A needs nothing running and was run for this script (rerun 2026-12-12 on `main` after PRs #12 and #13: same numbers). Parts B to D need the dev stack and a model and **have not been rehearsed**: do that once before the day, and keep Part A and the fallbacks ready. The model to rehearse on is the hosted `chat` alias; the only model run so far is a local 7B.
 
-**This describes `main` once PRs #12 and #13 are merged.** Before that, the open close period, `release_hold`, `make finance-export`, the mail reference on a bank-details hold and the 26 currencies do not exist there. The model to rehearse on is the hosted `chat` alias; the only model run so far is a local 7B.
+**The story to tell** (`docs/BRIEF.md`): money going to the wrong place or twice is caught where the vendor's email, the books and the bank meet, and the month's reconciliation ends with only the exceptions for a person. The easy one-to-one matches are not the pitch: QuickBooks and Xero already suggest them. If time is short, show A, then D.
 
 | Part | Needs | State |
 |---|---|---|
@@ -46,10 +46,10 @@ What to say: every figure on screen came from a tool result and ends in a `Sourc
 
 ```bash
 make finance-export ARGS="holds --tenant ecorp"     # the open holds as CSV: what a payment run must skip
-make finance-export ARGS="journal --tenant ecorp"   # the recorded matches as CSV: what an ERP imports (QuickBooks: a BillPayment)
+make finance-export ARGS="journal --tenant ecorp"   # the recorded matches as CSV
 ```
 
-Say: building a file changes nothing, and `action_id` is the key the ERP side uses to skip a row it already took. A match the rules no longer support is left out and listed with why, never exported. A person tells the app the ERP took them (`done --ids ... --ref ... --by ...`). Not run against a live stack; the hermetic suite and a real Postgres container cover it.
+Say: building a file changes nothing, and `action_id` is the key the ERP side uses to skip a row it already took. Say also: for a QuickBooks user a plain match is already posted when someone clicks Match there, so only adjustments (a fee taken off, a part-payment) belong in this file; today it carries every match, and narrowing it is not built. A match the rules no longer support is left out and listed with why, never exported. A person tells the app the ERP took them (`done --ids ... --ref ... --by ...`). Not run against a live stack; the hermetic suite and a real Postgres container cover it.
 ## C. The nightly close (2 minutes)
 
 ```bash
@@ -71,7 +71,7 @@ Four emails: a vendor's new remittance account, a statement question, a bank-det
 
 ## Say these out loud
 
-The holds and the journal are files: nothing calls them yet, so a payment run that does not read the holds file still pays a held invoice, and no job posts the journal to QuickBooks. There is no ERP or bank feed. The score is a regression guard. Only a first decision was run on a model, and a small local one, not the `chat` alias. A named period is checked only against the range the ledger holds: a model can still name a wrong month that has lines in it, though the answer prints the period. A vendor statement that disagrees with the ERP is not built. Bank lines, payer names and memos in a tool result go to whichever model answers; with the hosted alias that is a third party, and what may leave is a decision for the customer that is not made here. Slack approvals and the mailbox have only partly been run against real services. Each is in `docs/FINANCE_CLOSE.md`.
+The holds and the matches are files: nothing calls them yet, so a payment run that does not read the holds file still pays a held invoice. There is no ERP or bank feed, and QuickBooks does not give apps its unmatched bank lines, so they have to come from statement files or a bank-data provider. One payment for several invoices is left for a person, and so is an invoice paid in another currency. A release rests on the approver's word; no check that the new account belongs to the vendor is built. The customer (a team or bookkeeping firm paying without an AP platform) is a hypothesis nobody has been asked about. The score is a regression guard. Only a first decision was run on a model, and a small local one, not the `chat` alias. A named period is checked only against the range the ledger holds: a model can still name a wrong month that has lines in it, though the answer prints the period. A vendor statement that disagrees with the ERP is not built. Bank lines, payer names and memos in a tool result go to whichever model answers; with the hosted alias that is a third party, and what may leave is a decision for the customer that is not made here. Slack approvals and the mailbox have only partly been run against real services. Each is in `docs/FINANCE_CLOSE.md`.
 
 ## Likely objections
 
@@ -86,3 +86,7 @@ The holds and the journal are files: nothing calls them yet, so a payment run th
 | What did you actually test? | The rules on a seeded month with known answers, the tools and the writes in the hermetic suite (8,933 tests) and against a real Postgres, each new guard broken once to see a test fail, and a first decision on thirteen cases on a 7B model (11 of 13 pass). Not a real bank, not a real ERP, not the `chat` alias. |
 | What about a phishing email from a vendor? | Checks in code run before any model reads it; a lookalike that fails authentication is held back; the run only holds invoices. |
 | Why is the duplicate hold not automatic? | It could stop a payment on a false positive. It proposes, a person decides. |
+| Doesn't QuickBooks already match bank lines? | Yes, the easy one-to-one ones, and it posts them when someone clicks Match. That is not the pitch. The pitch is the changed bank account, the payment made twice, and the lines nobody can place, each with its reason. |
+| Doesn't my bank's positive pay cover this? | It catches debits and altered cheques you did not authorise. A payment to a vendor's changed account is in your own payment file, so it looks authorised to the bank. The hold sits before that file. |
+| We use BILL, Ramp or Tipalti. | Then it duplicates what they check on payments made through them. It is aimed at teams that pay from QuickBooks, Xero or the bank portal. |
+| Why not FloQast, Numeric, A2X or Booke? | They do close checklists, flux, payout reconciliation and categorisation, and it does none of those on purpose. |
