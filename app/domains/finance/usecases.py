@@ -20,6 +20,7 @@ from enum import StrEnum
 from typing import Literal
 
 from app.core.config import settings
+from app.core.ledger_files import InvoiceOptions
 from app.core.reconciliation import (
     BankLine,
     Decision,
@@ -44,8 +45,15 @@ from app.core.statements import (
 )
 from app.core.system_runs import valid_ref
 from app.domains.finance.export import HoldRow, holds_csv
+from app.domains.finance.ledger_import import (
+    LedgerFileCheck as LedgerFileCheck,  # an invoice file (pattern 192), read and checked before it is stored
+)
+from app.domains.finance.ledger_import import (
+    check_invoice_file as check_invoice_file,
+)
 from app.domains.finance.ports import (
     ImportResult,
+    LedgerFileRefusedError,
     PendingAction,
     PeriodClosedError,
     PeriodStateError,
@@ -179,6 +187,26 @@ async def import_statement_file(
             raise type(exc)(f"{exc} ({done} of {len(check.statements)} statements in the file were stored before this one; importing the file again is harmless)") from None
     on_file = chain_gaps(await ledger_store.get().statements(tenant))  # against every statement on file, not only this file's: a month imported out of order joins up once its neighbours are in
     return replace(check, gaps=tuple(on_file)), results
+
+
+async def import_invoice_file(
+    tenant: str,
+    name: str,
+    raw: bytes,
+    vendors_name: str | None = None,
+    vendors_raw: bytes | None = None,
+    options: InvoiceOptions | None = None,
+    *,
+    strict: bool = False,
+) -> tuple[LedgerFileCheck, ImportResult]:
+    """The ERP's invoices come in as `import_ledger`'s do: what is new is added, one that arrives again changed is updated (the ERP owns it, and the open actions on it are listed to be rechecked),
+    nothing is deleted, and a bill left out of the next export stays. A row that cannot be read is stored as excluded under `<file>#row<N>`, so a later reconciliation says a bill is missing
+    from the books instead of only seeming to have no invoice for a payment. Raises `LedgerFileRefusedError` and stores nothing for a vendor entered twice (or, with `strict`, any unread row)."""
+    check = check_invoice_file(name, raw, vendors_name, vendors_raw, options, strict=strict)
+    if check.refusal:
+        raise LedgerFileRefusedError(check.refusal)
+    rejected = [(f"{name}#row{n}", name, why) for n, why in check.file.unread]
+    return check, await import_ledger(tenant, check.vendors, check.file.invoices, [], rejected)
 
 
 _MONTH = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")

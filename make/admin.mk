@@ -16,6 +16,8 @@ finance-export:  ## The open holds as CSV for the payment run: ARGS="holds --ten
 	python -m scripts.tools.finance_export $(ARGS)
 finance-statement:  ## Read bank statement files (MT940, camt.053, CSV) into a tenant's ledger; each must foot: ARGS="--tenant ecorp nov.sta" (`--check` reads and foots only, no database, nothing stored)
 	python -m scripts.tools.finance_statement $(ARGS)
+finance-invoices:  ## Read the ERP's invoices and vendor list (CSV) into a tenant's ledger: ARGS="--tenant ecorp --invoices bills.csv --currency USD --format us" (`--check` reads and describes only, no database); needs `make up`
+	python -m scripts.tools.finance_invoices $(ARGS)
 finance-year:  ## The one-year test: a year of statement files scored against the team's own answers, no database: ARGS="--statements *.sta --invoices inv.csv --vendors v.csv --answers a.csv" (`--synthetic` is a made-up year)
 	python -m scripts.tools.finance_year $(ARGS)
 finance-screen:  ## Screen a payment batch before it goes to the bank; writes nothing, exit 1 when it is not safe: ARGS="--tenant ecorp check batch.csv" (also `accounts import|verify|paid|list`); needs `make up`

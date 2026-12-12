@@ -169,7 +169,7 @@ def test_the_erp_export_is_read_with_kinds_and_refused_with_the_row(tmp_path):
     with pytest.raises(InputError, match=r"inv\.csv row 2"):
         read_invoices(path)
     path.write_text("id,vendor,number,amount\nERP-1,acme,INV-1,1\n", encoding="utf-8")
-    with pytest.raises(InputError, match="no column for currency"):
+    with pytest.raises(InputError, match="no currency column"):
         read_invoices(path)
 
 

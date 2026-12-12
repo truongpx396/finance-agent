@@ -7,6 +7,7 @@ import pytest
 
 from app.core.reconciliation import SOURCE_FORMATS, Direction
 from app.core.statement_files import (
+    CSV_PRESETS,
     CsvOptions,
     StatementFileError,
     parse_camt053,
@@ -320,6 +321,15 @@ class TestCsv:
         text = "Completed Date,Amount,Description\n2026-11-02 08:10:12,500.00,a\n2026-11-03T09:00:00Z,-100.00,b\n 2026-11-04 10:00:00,-50.00,c\n"
         parsed = parse_statement_csv(text, CsvOptions(fmt=SOURCE_FORMATS["bank_a"], account="main", currency="USD", negative_is=Direction.OUT, opening=Decimal("0"), closing=Decimal("350.00")))
         assert [ln.posted for ln in parsed.lines] == [date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 4)]
+
+    def test_a_british_banks_day_first_dates_with_a_dot_decimal_are_read_by_the_uk_presets_and_a_mismatched_year_is_refused(self):
+        text = "Date,Description,Amount\n02/11/2026,payment,\"1,234.50\"\n03/11/26,other,-34.50\n"
+        parsed = parse_statement_csv(text, CsvOptions(fmt=CSV_PRESETS["uk"], account="main", currency="GBP", negative_is=Direction.OUT, opening=Decimal("0"), closing=Decimal("1200.00")))
+        short = parse_statement_csv(text, CsvOptions(fmt=CSV_PRESETS["uk-short"], account="main", currency="GBP", negative_is=Direction.OUT, opening=Decimal("0"), closing=Decimal("-34.50")))
+
+        assert [(ln.posted, ln.amount) for ln in parsed.lines] == [(date(2026, 11, 2), Decimal("1234.50"))]
+        assert parsed.unread[0][1] == "date '03/11/26' is not %d/%m/%Y"  # never read as the year 26
+        assert [ln.posted for ln in short.lines] == [date(2026, 11, 3)] and "02/11/2026" in short.unread[0][1]
 
     def test_a_row_whose_state_says_the_money_has_not_moved_is_left_out_and_said(self):
         text = "Date,Amount,Description,State\n2026-11-02,500.00,a,COMPLETED\n2026-11-03,-100.00,b,PENDING\n2026-11-04,-50.00,c,DECLINED\n"

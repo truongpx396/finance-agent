@@ -27,17 +27,19 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from app.core.ledger_files import (
+    InvoiceOptions,
+    LedgerFileError,
+    read_invoice_file,
+    read_vendor_file,
+)
 from app.core.reconciliation import (
     BankLine,
     Decision,
     Direction,
     Invoice,
-    InvoiceKind,
     Outcome,
-    RowError,
     VendorDirectory,
-    parse_amount,
-    parse_date,
     reconcile,
 )
 from app.core.statement_files import CSV_PRESETS, CsvOptions, StatementFileError
@@ -194,31 +196,24 @@ def _rows(path: Path, required: Sequence[str]) -> list[dict[str, str]]:
         return [{(k or "").strip().casefold(): (v or "").strip() for k, v in row.items()} for row in reader]
 
 
-_KINDS = {"": InvoiceKind.INVOICE, "invoice": InvoiceKind.INVOICE, "bill": InvoiceKind.INVOICE, "credit_note": InvoiceKind.CREDIT_NOTE, "credit": InvoiceKind.CREDIT_NOTE, "vendor_credit": InvoiceKind.CREDIT_NOTE}
-
-
 def read_invoices(path: Path) -> list[Invoice]:
-    invoices = []
-    for n, row in enumerate(_rows(path, ("id", "vendor", "number", "amount", "currency")), start=2):
-        try:
-            kind = _KINDS[row.get("kind", "").replace(" ", "_").casefold()]
-            invoices.append(
-                Invoice(
-                    row["id"], row["vendor"], row["number"], parse_amount(row["amount"], row["currency"].upper(), CSV_PRESETS["iso"]), row["currency"].upper(), kind,
-                    parse_date(row["issued"], CSV_PRESETS["iso"]) if row.get("issued") else None, parse_date(row["due"], CSV_PRESETS["iso"]) if row.get("due") else None,
-                )
-            )  # fmt: skip
-        except (RowError, KeyError) as exc:
-            why = str(exc) if isinstance(exc, RowError) else f"kind {row.get('kind')!r} is not invoice or credit_note"
-            raise InputError(f"{path.name} row {n}: {why}") from None
-    return invoices
+    """The invoices the way `make finance-invoices` reads them (one reader, so the year is scored on what the ledger would hold), but a row it cannot read stops the run: a year scored with a
+    bill missing would be scored wrong."""
+    try:
+        read = read_invoice_file(path.name, path.read_bytes(), InvoiceOptions())
+    except LedgerFileError as exc:
+        raise InputError(str(exc)) from None
+    if read.unread:
+        row, why = read.unread[0]
+        raise InputError(f"{path.name} row {row}: {why}")
+    return list(read.invoices)
 
 
 def read_vendors(path: Path) -> dict[str, list[str]]:
-    vendors: dict[str, list[str]] = {}
-    for row in _rows(path, ("vendor", "name")):
-        vendors.setdefault(row["vendor"], []).append(row["name"])
-    return vendors
+    try:
+        return read_vendor_file(path.name, path.read_bytes())
+    except LedgerFileError as exc:
+        raise InputError(str(exc)) from None
 
 
 def read_answers(path: Path) -> Truth:
