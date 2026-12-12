@@ -67,7 +67,7 @@ _ARGS: dict[str, dict] = {
     "hold_payment": {"invoice_id": "ERP-115", "reason": "likely_duplicate"},
     "release_hold": {"invoice_id": "ERP-115", "why": "the vendor confirmed by phone that it is a different invoice"},
     "screen_payment_batch": {"batch_id": "0123456789ab"},
-    "list_pending_actions": {"kind": None},
+    "list_pending_actions": {},
 }
 _PER_DOMAIN: dict[str, dict[str, dict]] = {
     "ecorp": {"use_skill": {"name": "onboarding-brief"}, "run_subagent": {"subagent_name": "researcher", "task": "t"}},
