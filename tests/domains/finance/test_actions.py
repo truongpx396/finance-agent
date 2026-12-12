@@ -24,10 +24,11 @@ from tests.domains.finance.conftest import CONFIG
 CTX = {"tenant": "ecorp", "principal": "controller", "claims": {}}
 
 
-def test_the_two_writes_are_mutating_and_not_auto_approvable():
-    assert ACTION_TOOL_CAPABILITIES == {"post_match": "mutating", "hold_payment": "mutating", "list_pending_actions": "read_only"}
+def test_the_three_writes_are_mutating_and_not_auto_approvable():
+    assert ACTION_TOOL_CAPABILITIES == {"post_match": "mutating", "hold_payment": "mutating", "release_hold": "mutating", "list_pending_actions": "read_only"}
     assert {t.name for t in ACTION_TOOLS} == set(ACTION_TOOL_CAPABILITIES)
-    assert {"post_match", "hold_payment"} <= set(FINANCE_MANIFEST.allowed_tools)
+    assert {"post_match", "hold_payment", "release_hold"} <= set(FINANCE_MANIFEST.allowed_tools)
+    assert FINANCE_DOMAIN_PLUGIN.tool_capabilities()["release_hold"] == "mutating"
     assert FINANCE_DOMAIN_PLUGIN.tool_capabilities()["hold_payment"] == "mutating"
     assert not FINANCE_MANIFEST.auto_approvable, "a hold is read back by the payment run, a posted match by the books: neither is a note nobody acts on"
 
@@ -107,17 +108,17 @@ async def test_an_invoice_the_rules_do_not_see_as_a_copy_is_refused_for_that_rea
     assert out.status == "refused" and "copy" in out.why and actions.rows == []
 
 
-async def test_a_changed_bank_detail_holds_any_unsettled_invoice_and_a_settled_one_has_nothing_to_block(ledger, actions):
-    held = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1")
-    settled = await usecases.hold_payment("ecorp", "controller", "ERP-20", "bank_details_changed", "call-2")
+async def test_a_changed_bank_detail_holds_any_unsettled_invoice_and_a_settled_one_has_nothing_to_block(ledger, actions, mailbox):
+    held = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
+    settled = await usecases.hold_payment("ecorp", "controller", "ERP-20", "bank_details_changed", "call-2", "VB-1")
 
     assert held.status == "recorded" and settled.status == "refused" and "already settled" in settled.why
     assert [row.invoice_id for _, row, _, _ in actions.rows] == ["ERP-9"]
 
 
-async def test_a_second_hold_on_the_same_invoice_for_another_reason_is_the_same_hold(ledger, actions):
+async def test_a_second_hold_on_the_same_invoice_for_another_reason_is_the_same_hold(ledger, actions, mailbox):
     await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-1")
-    again = await usecases.hold_payment("ecorp", "controller", "ERP-115", "bank_details_changed", "call-2")
+    again = await usecases.hold_payment("ecorp", "controller", "ERP-115", "bank_details_changed", "call-2", "VB-1")
 
     assert again.status == "already_recorded" and len(actions.rows) == 1
 
@@ -133,7 +134,7 @@ async def test_a_reason_outside_the_list_is_refused_before_the_ledger_is_read(ac
 
 async def test_the_impls_take_the_tenant_and_principal_from_the_context_and_say_nothing_was_paid(ledger, actions):
     said = await _post_match_impl("ERP-20", "A0018", CTX, "call-1")
-    held = await _hold_payment_impl("ERP-115", "likely_duplicate", CTX, "call-2")
+    held = await _hold_payment_impl("ERP-115", "likely_duplicate", None, CTX, "call-2")
 
     assert said.startswith("Recorded pending action #1") and "nothing was paid, posted or sent" in said
     assert held.startswith("Recorded pending action #2") and "1,180.00" in held
@@ -147,14 +148,14 @@ async def test_a_refusal_is_returned_as_text_the_model_can_relay(ledger, actions
 
 
 async def test_a_replayed_call_says_it_was_already_recorded(ledger, actions):
-    await _hold_payment_impl("ERP-115", "likely_duplicate", CTX, "call-1")
-    again = await _hold_payment_impl("ERP-115", "likely_duplicate", CTX, "call-1")
+    await _hold_payment_impl("ERP-115", "likely_duplicate", None, CTX, "call-1")
+    again = await _hold_payment_impl("ERP-115", "likely_duplicate", None, CTX, "call-1")
 
     assert again == "Already recorded as pending action #1; nothing new was recorded."
 
 
 async def test_the_list_shows_the_open_actions_of_the_callers_tenant_with_their_source(ledger, actions):
-    await _hold_payment_impl("ERP-115", "likely_duplicate", CTX, "call-1")
+    await _hold_payment_impl("ERP-115", "likely_duplicate", None, CTX, "call-1")
     await _post_match_impl("ERP-20", "A0018", CTX, "call-2")
     await usecases.post_match("someone-else", "p", "ERP-20", "A0018", "call-3")  # refused: no such ledger there
 
@@ -182,11 +183,11 @@ async def test_a_blank_or_oversized_id_is_rejected_by_the_schema(bad):
         await post_match.ainvoke({"name": "post_match", "args": bad, "id": "call-1", "type": "tool_call"}, config=CONFIG)
 
 
-async def test_a_credit_note_cannot_be_held_because_nothing_is_paid_on_it(ledger, actions):
+async def test_a_credit_note_cannot_be_held_because_nothing_is_paid_on_it(ledger, actions, mailbox):
     credit = Invoice("CN-1", "acme", "CN-0001", Decimal("300.00"), "USD", InvoiceKind.CREDIT_NOTE)
     await ledger.import_ledger("ecorp", {}, [credit], [], [])
 
-    out = await usecases.hold_payment("ecorp", "controller", "CN-1", "bank_details_changed", "call-1")
+    out = await usecases.hold_payment("ecorp", "controller", "CN-1", "bank_details_changed", "call-1", "VB-1")
 
     assert out.status == "refused" and "credit note" in out.why
     assert actions.rows == []

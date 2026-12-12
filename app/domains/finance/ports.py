@@ -7,7 +7,7 @@ Postgres adapter of both is `app/domains/finance/store.py`.
 """
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
@@ -45,6 +45,10 @@ class StatementRefusedError(ValueError):
     """A statement that does not add up, or contradicts the one already on file; the message says how."""
 
 
+class PeriodUnresolvedError(ValueError):
+    """The period a figure was asked for cannot be settled: the ledger has no lines, a range was half given, or it lies outside every line. The message is for the person."""
+
+
 class LedgerStore(Protocol):
     async def vendor_names(self, tenant: str) -> dict[str, list[str]]: ...
 
@@ -75,6 +79,10 @@ class LedgerStore(Protocol):
         ...
 
     async def statements(self, tenant: str) -> list[Statement]: ...
+
+    async def bank_line_span(self, tenant: str) -> tuple[date, date] | None:
+        """The first and last day any bank line is dated, or None for an empty ledger: what a period is checked against before a figure is given for it."""
+        ...
 
     async def period_states(self, tenant: str) -> dict[str, str]:
         """`month -> reconciled | locked` for the months that are not open; a month with no entry is open."""
@@ -109,6 +117,8 @@ class PendingAction:
     amount: Decimal
     currency: str
     proposed_by: str
+    created_at: datetime | None = None
+    evidence: str | None = None  # what backs a claim the rules cannot re-derive: `mail:<id>` for a bank-details hold
 
 
 class ActionStore(Protocol):
@@ -126,11 +136,25 @@ class ActionStore(Protocol):
         currency: str,
         idempotency_key: str,
         tool_call_id: str,
+        evidence: str | None = None,
     ) -> tuple[int, bool]:
         """`(id, created)`. Exactly once at the row: a repeated `tool_call_id` or `idempotency_key` inserts nothing and returns the row already there, `created` False."""
         ...
 
     async def open_actions(self, tenant: str, kind: str | None = None) -> list[PendingAction]: ...
+
+    async def release_holds(self, tenant: str, invoice_id: str, released_by: str, reason: str) -> list[int]:
+        """Lifts every open hold on the invoice and returns their ids; none open is `[]`. Naturally idempotent (only an open hold changes, and it changes once), and the released hold gives
+        up its idempotency key so the invoice can be held again."""
+        ...
+
+    async def holds_proposed_since(self, tenant: str, principal: str, since: datetime) -> int:
+        """How many holds `principal` proposed since `since`, released or not: what a runaway proposer is counted by."""
+        ...
+
+    async def complete_actions(self, tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
+        """Marks posted matches `done` with the ERP's reference and returns the ids that were open; the others (done already, not a match, another tenant's) are left alone."""
+        ...
 
 
 action_store: Slot[ActionStore] = Slot("action_store", ActionStore)

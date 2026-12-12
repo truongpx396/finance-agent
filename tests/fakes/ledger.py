@@ -59,6 +59,10 @@ class InMemoryLedgerStore:
     async def bank_lines(self, tenant: str, until: date) -> list[BankLine]:
         return sorted((ln for ln in self.tenants[tenant].lines if ln.posted <= until), key=lambda ln: (ln.posted, ln.id))
 
+    async def bank_line_span(self, tenant: str) -> tuple[date, date] | None:
+        days = [ln.posted for ln in self.tenants[tenant].lines]
+        return (min(days), max(days)) if days else None
+
     async def rejected_rows(self, tenant: str) -> list[tuple[str, str, str]]:
         return sorted(self.tenants[tenant].rejected)
 

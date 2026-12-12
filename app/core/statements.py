@@ -5,9 +5,9 @@ missing, doubled or wrong, and a month reconciled on top of it is reconciled on 
 
 A month is `open`, `reconciled` (someone signed it off; it can be reopened) or `locked` (final). The state is a fact about the books, not about the model: the assistant never changes it.
 """
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
@@ -84,3 +84,16 @@ def transition_refusal(current: PeriodState, target: PeriodState) -> str | None:
     if (current, target) not in _STEPS:
         return f"a month goes open, reconciled, locked, one step at a time (and back from reconciled to open); {current.value} to {target.value} is not a step"
     return None
+
+
+def month_bounds(month: str) -> tuple[date, date]:
+    """The first and last day of a `YYYY-MM` month."""
+    year, number = int(month[:4]), int(month[5:7])
+    following = date(year + 1, 1, 1) if number == 12 else date(year, number + 1, 1)
+    return date(year, number, 1), following - timedelta(days=1)
+
+
+def oldest_open_month(first: date, last: date, signed_off: Mapping[str, str]) -> str | None:
+    """The close period when nobody names one: the oldest month that has bank lines (the days `first` to `last`) and has not been signed off, because a close runs oldest first. None when
+    every one of them is signed off."""
+    return next((month for month in months_between(first, last) if month not in signed_off), None)

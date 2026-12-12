@@ -42,6 +42,7 @@ SAMPLE_ARGS: dict[str, dict] = {
     "enrich_lead_from_website": {"contact": "ada@example.com", "url": "https://example.com"},
     "post_match": {"invoice_id": "ERP-20", "bank_line_id": "A0018"},
     "hold_payment": {"invoice_id": "ERP-115", "reason": "likely_duplicate"},
+    "release_hold": {"invoice_id": "ERP-115", "why": "the vendor confirmed by phone that it is a different invoice"},
     "run_command_in_sandbox": {"command": "echo hi"},
     "run_python_in_sandbox": {"script": "print('hi')"},
     "read_sandbox_file": {"path": "/workspace/out.txt"},

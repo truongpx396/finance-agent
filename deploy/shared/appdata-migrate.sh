@@ -41,7 +41,8 @@ for script in \
   40-finance-actions.sql \
   41-mail-category-vendor-billing.sql \
   42-finance-ledger-dimensions.sql \
-  43-finance-statements-and-periods.sql
+  43-finance-statements-and-periods.sql \
+  44-finance-actions-lifecycle.sql
 do
   echo "appdata-migrate: $script"
   psql -X -q -d postgres -v ON_ERROR_STOP=1 -f "${SCHEMA_DIR:-/postgres-init}/$script"

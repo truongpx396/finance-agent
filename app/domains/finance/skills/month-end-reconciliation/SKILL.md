@@ -7,8 +7,8 @@ description: Work a month's bank reconciliation into a worklist for the accounta
 
 A worklist reports. It does not post, clear or hold anything on its own: a match or a hold is proposed only when the person asks for it after reading the worklist.
 
-1. Ask which period (first and last day) if the person did not say. Do not assume the current month.
-2. Call `reconciliation_summary` once for the period. Give the counts and the amount in unmatched and duplicate lines exactly as returned, and the number of rows excluded.
+1. Use the period the person gave, as the dates they gave. If they gave none, pass null for both days of every call: the tools use the tenant's open close period and print it as their first line ("Period: ..."); say which period that is. Never pick a month or a year yourself.
+2. Call `reconciliation_summary` once for the period. Say first which period the tool reports. Give the counts and the amount in unmatched and duplicate lines exactly as returned, and the number of rows excluded.
 3. Call `list_exceptions` with kind `unmatched`, then once with kind `review`. Group what you find under these headings, each line with its id, amount and the tool's reason:
    - **Cannot be placed**: unmatched lines, and what a person would need to place each one (an invoice number, a remittance advice, which of two invoices).
    - **Part-payments and fees netted**: the amount still owed, or the amount netted off.

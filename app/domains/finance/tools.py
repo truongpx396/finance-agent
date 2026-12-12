@@ -1,6 +1,7 @@
 """Tools for the finance domain (app/domains/finance/domain.py): the close assistant's reads (its writes are `action_tools.py`).
 
-Four typed tools, none of which writes and none of which takes a query: a period or a vendor in, figures out. Every number in an answer is one of these tools' output, computed
+Four typed tools, none of which writes and none of which takes a query: a period or a vendor in, figures out. The period is not the model's choice: it passes the days a person named, or
+nothing, and `usecases.resolve_period` settles which period the figures are for (the tenant's open close period when none was named) and says so as the first line of every answer. Every number in an answer is one of these tools' output, computed
 by `app/core/reconciliation.py` over the tenant's ledger (the model adds nothing up), and every output ends with a `Source:` line naming the tables, the period and the row
 counts, so an answer can say where it came from. Text a bank or a vendor wrote (a payer's name, a memo, the reason a row was refused) goes inside the untrusted frame.
 """
@@ -26,12 +27,15 @@ from app.core.security import SecurityCtx, valid_ctx
 from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
 from app.core.tool_schema import ToolArgs
 from app.core.untrusted import frame_untrusted
+from app.domains.finance.ports import PeriodUnresolvedError
 from app.domains.finance.usecases import (
     PeriodResult,
+    ResolvedPeriod,
     amount_by_currency,
     invoice_balances,
     month_states,
     reconcile_period,
+    resolve_period,
 )
 from app.domains.shared.mail_tools import make_mail_tools
 from app.domains.shared.policy import ActionAllowlistPolicy
@@ -40,7 +44,20 @@ MAX_WINDOW_DAYS = 366
 MAX_LISTED = 25
 
 FINANCE_POLICY = ActionAllowlistPolicy(
-    frozenset({"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position", "post_match", "hold_payment", "list_pending_actions", "read_mail", "count_similar_mail"})
+    frozenset(
+        {
+            "reconciliation_summary",
+            "list_exceptions",
+            "find_duplicate_payments",
+            "vendor_position",
+            "post_match",
+            "hold_payment",
+            "release_hold",
+            "list_pending_actions",
+            "read_mail",
+            "count_similar_mail",
+        }
+    )
 )
 
 
@@ -72,20 +89,31 @@ def source_line(result: PeriodResult) -> str:
 
 
 class _PeriodFields(BaseModel):
-    start: str = Field(..., description="First day of the period, as YYYY-MM-DD, exactly as the person gave it. Never choose a period yourself: if the person named none, call ask_clarification first.")
-    end: str = Field(..., description=f"Last day of the period (included), as YYYY-MM-DD, as the person gave it, at most {MAX_WINDOW_DAYS} days after start.")
+    start: str | None = Field(
+        ...,
+        description="First day of the period as YYYY-MM-DD, only when the person gave one, exactly as they gave it. When they named no period, pass null for both start and end: "
+        "the tenant's open close period is used and the answer says which. Never choose a period or a year yourself.",
+    )
+    end: str | None = Field(
+        ...,
+        description=f"Last day of the period (included) as YYYY-MM-DD, as the person gave it, at most {MAX_WINDOW_DAYS} days after start. Null when start is null.",
+    )
 
     @field_validator("start", "end")
     @classmethod
-    def _iso_day(cls, v: str) -> str:
+    def _iso_day(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
         try:
             date.fromisoformat(v.strip())
         except ValueError:
-            raise ValueError("must be a day written YYYY-MM-DD") from None
+            raise ValueError("must be a day written YYYY-MM-DD, or null") from None
         return v.strip()
 
     @model_validator(mode="after")
     def _ordered_and_bounded(self) -> Self:
+        if self.start is None or self.end is None:
+            return self  # one given without the other is `resolve_period`'s to refuse, in words, not a schema error the model retries blindly
         first, last = date.fromisoformat(self.start), date.fromisoformat(self.end)
         if last < first:
             raise ValueError("end is before start")
@@ -94,20 +122,32 @@ class _PeriodFields(BaseModel):
         return self
 
 
-class PeriodArgs(_PeriodFields):
-    """A period and nothing else: every argument required, so a plain model."""
+class PeriodArgs(_PeriodFields, ToolArgs):
+    """A period and nothing else; both days may be null, and then the tenant's open close period is used."""
 
 
-def _days(start: str, end: str) -> tuple[date, date]:
-    return date.fromisoformat(start), date.fromisoformat(end)
+def _days(start: str | None, end: str | None) -> tuple[date | None, date | None]:
+    return (date.fromisoformat(start) if start else None, date.fromisoformat(end) if end else None)
 
 
-async def _reconciliation_summary_impl(start: str, end: str, ctx: SecurityCtx) -> str:
+async def _period_of(tenant: str, start: str | None, end: str | None) -> ResolvedPeriod | str:
+    """The period the figures are for, or the sentence that says why there is none; a tool returns that sentence as its answer."""
     first, last = _days(start, end)
+    try:
+        return await resolve_period(tenant, first, last)
+    except PeriodUnresolvedError as refusal:
+        return str(refusal)
+
+
+async def _reconciliation_summary_impl(start: str | None, end: str | None, ctx: SecurityCtx) -> str:
+    period = await _period_of(ctx["tenant"], start, end)
+    if isinstance(period, str):
+        return period
+    first, last = period.start, period.end
     result = await reconcile_period(ctx["tenant"], first, last)
     counts = {o: len(result.in_period(o)) for o in Outcome}
     lines = [
-        f"Reconciliation {first} to {last}.",
+        period.line(),
         f"Bank lines in the period: {len(result.decisions)}: " + ", ".join(f"{counts[o]} {o.value}" for o in Outcome) + ".",
         f"A person should look at {sum(d.needs_review for d in result.decisions)} of them (everything except an exact match on a vendor name from the table).",
         f"Amount in unmatched and duplicate lines, by currency: {totals_text(amount_by_currency(result, result.in_period(Outcome.UNMATCHED) + result.in_period(Outcome.DUPLICATE)))}.",
@@ -122,8 +162,8 @@ async def _reconciliation_summary_impl(start: str, end: str, ctx: SecurityCtx) -
 
 
 @tool(args_schema=PeriodArgs)
-async def reconciliation_summary(start: str, end: str, config: RunnableConfig) -> str:
-    """The counts for a period: how many bank lines matched an invoice, were part-payments, had a fee netted off, were paid twice or could not be placed, the amount in
+async def reconciliation_summary(config: RunnableConfig, start: str | None = None, end: str | None = None) -> str:
+    """The counts for a period (the one the person named, or with no days given the tenant's open close period, which the answer states): how many bank lines matched an invoice, were part-payments, had a fee netted off, were paid twice or could not be placed, the amount in
     the last two, the rows the loader could not read and the invoices entered twice. Counts only, never the lines themselves: use it for how a period stands as a whole, and
     list_exceptions for which lines need a person and why."""
     ctx = ctx_or_refuse(config, "reconciliation_summary")
@@ -152,14 +192,17 @@ def _invoice_names(result: PeriodResult, d: Decision) -> str:
     return ", ".join(f"invoice {by_id[i].number}" for i in d.invoice_ids if i in by_id)
 
 
-async def _list_exceptions_impl(start: str, end: str, kind: ExceptionKind, ctx: SecurityCtx) -> str:
-    first, last = _days(start, end)
+async def _list_exceptions_impl(start: str | None, end: str | None, kind: ExceptionKind, ctx: SecurityCtx) -> str:
+    period = await _period_of(ctx["tenant"], start, end)
+    if isinstance(period, str):
+        return period
+    first, last = period.start, period.end
     result = await reconcile_period(ctx["tenant"], first, last)
     if kind is ExceptionKind.REVIEW:
         chosen = [d for d in result.decisions if d.needs_review]
     else:
         chosen = result.in_period(Outcome(kind.value))
-    head = f"{len(chosen)} line(s) of kind {kind.value} between {first} and {last}."
+    head = f"{period.line()}\n{len(chosen)} line(s) of kind {kind.value} between {first} and {last}."
     if not chosen:
         return f"{head}\n{source_line(result)}"
     rows = []
@@ -175,7 +218,7 @@ async def _list_exceptions_impl(start: str, end: str, kind: ExceptionKind, ctx: 
 
 
 @tool(args_schema=ListExceptionsArgs)
-async def list_exceptions(start: str, end: str, config: RunnableConfig, kind: ExceptionKind | None = None) -> str:
+async def list_exceptions(config: RunnableConfig, start: str | None = None, end: str | None = None, kind: ExceptionKind | None = None) -> str:
     """The bank lines a person should look at in a period, each with its date, amount, payer, memo, what the rules decided and the sentence that says why. Use it for "which lines could no rule place" and "what needs review". Use
     `kind` to narrow to unmatched, duplicate, partial or fee_netted lines. At most 25 are listed; the count says how many there are."""
     ctx = ctx_or_refuse(config, "list_exceptions")
@@ -184,8 +227,11 @@ async def list_exceptions(start: str, end: str, config: RunnableConfig, kind: Ex
     return await arun_with_timeout(_list_exceptions_impl, start, end, kind or ExceptionKind.REVIEW, ctx)
 
 
-async def _find_duplicate_payments_impl(start: str, end: str, ctx: SecurityCtx) -> str:
-    first, last = _days(start, end)
+async def _find_duplicate_payments_impl(start: str | None, end: str | None, ctx: SecurityCtx) -> str:
+    period = await _period_of(ctx["tenant"], start, end)
+    if isinstance(period, str):
+        return period
+    first, last = period.start, period.end
     result = await reconcile_period(ctx["tenant"], first, last)
     duplicates = result.in_period(Outcome.DUPLICATE)
     settled_by = {
@@ -202,6 +248,7 @@ async def _find_duplicate_payments_impl(start: str, end: str, ctx: SecurityCtx) 
     twins = result.duplicate_invoices()
     twin_rows = [f"- {', '.join(f'{i.number} ({i.id})' for i in group)}: {group[0].vendor}, {money(group[0].amount, group[0].currency)}" for group in twins[:MAX_LISTED]]
     out = [
+        period.line(),
         f"Paid twice between {first} and {last}: {len(duplicates)} payment(s), {totals_text(amount_by_currency(result, duplicates))} that may be recoverable.",
     ]
     if rows:
@@ -214,7 +261,7 @@ async def _find_duplicate_payments_impl(start: str, end: str, ctx: SecurityCtx) 
 
 
 @tool(args_schema=PeriodArgs)
-async def find_duplicate_payments(start: str, end: str, config: RunnableConfig) -> str:
+async def find_duplicate_payments(config: RunnableConfig, start: str | None = None, end: str | None = None) -> str:
     """Payments made a second time for an invoice that was already paid in a period, each with the first payment, and the total that may be recoverable per currency;
     also the invoices entered twice in the ERP. Use for "did we pay anyone twice?"."""
     ctx = ctx_or_refuse(config, "find_duplicate_payments")

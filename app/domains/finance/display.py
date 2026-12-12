@@ -1,5 +1,5 @@
-"""How a person is told about the finance domain's tools (`ToolDisplay`, specs/025). The four reads and `list_pending_actions` have no approval card; `post_match` and
-`hold_payment` do, and say that they only record: nothing is paid, posted or sent by either."""
+"""How a person is told about the finance domain's tools (`ToolDisplay`, specs/025). The four reads and `list_pending_actions` have no approval card; `post_match`, `hold_payment` and
+`release_hold` do, and say that they only record: nothing is paid, posted or sent by any of them. A release says what it allows, because that is the one that lets money go."""
 from collections.abc import Mapping
 from typing import Any
 
@@ -11,7 +11,9 @@ _TEAM = "The finance team"
 
 
 def _period(args: Mapping[str, Any]) -> str | None:
-    return f"{args['start']} to {args['end']}" if args.get("start") and args.get("end") else None
+    if args.get("start") and args.get("end"):
+        return f"{args['start']} to {args['end']}"
+    return "the open close period" if "start" in args else None  # the call was made and named no days; an empty `args` is a call not yet read
 
 
 def _pair(args: Mapping[str, Any]) -> str | None:
@@ -42,7 +44,7 @@ TOOL_DISPLAY: dict[str, ToolDisplay] = {
             f"Marks invoice {arg(args, 'invoice_id')} as not to be paid yet ({arg(args, 'reason')}). It only blocks: nothing is paid, posted or sent.",
             target=_QUEUE,
             visible_to=_TEAM,
-            fields=(("Invoice", arg(args, "invoice_id")), ("Reason", arg(args, "reason"))),
+            fields=(("Invoice", arg(args, "invoice_id")), ("Reason", arg(args, "reason")), *((("Vendor's email", str(args["mail_id"])),) if args.get("mail_id") else ())),
         ),
         summarize=matched(r"^Recorded pending action #(\d+)", "Hold recorded as pending action #{}"),
         subject=about("invoice_id"),
@@ -50,6 +52,21 @@ TOOL_DISPLAY: dict[str, ToolDisplay] = {
             r"\b(?:held|put a hold on|placed a hold on|blocked)\s+(?:the\s+|that\s+|this\s+)?(?:payment|invoice)\b",
             r"\b(?:payment|invoice)\s+(?:was\s+|has been\s+)?(?:held|blocked)\b",
             r"\bhold\s+(?:was\s+|has been\s+)?(?:placed|recorded)\b",
+        ),
+    ),
+    "release_hold": ToolDisplay(
+        "Lift an invoice's payment hold",
+        describe=lambda args: Effect(
+            f"Lifts the hold on invoice {arg(args, 'invoice_id')}, so the next payment run may pay it. Reason given: {arg(args, 'why')}. Nothing is paid by this call.",
+            target=_QUEUE,
+            visible_to=_TEAM,
+            fields=(("Invoice", arg(args, "invoice_id")), ("Why", arg(args, "why"))),
+        ),
+        summarize=matched(r"^Released the hold on invoice (\S+)", "Hold on {} released"),
+        subject=about("invoice_id"),
+        claims=(
+            r"\b(?:released|lifted|removed)\s+(?:the\s+|that\s+|this\s+)?hold\b",
+            r"\bhold\s+(?:was\s+|has been\s+)?(?:released|lifted|removed)\b",
         ),
     ),
 }
