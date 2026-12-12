@@ -3,7 +3,7 @@
 `finance-agent` adds a finance domain to the graph-agent-core runtime ([ORIGIN.md](ORIGIN.md)). The use case is the month-end close for a mid-size team:
 match the bank's lines to the ERP's invoices, find a payment made twice, and give an accountant a worklist of what is left. The rule the whole
 domain is built around: **the model never produces or changes a number.** Numbers come from deterministic code; the model explains what the code
-returned and drafts the follow-up; every write waits for a person.
+returned and drafts the follow-up; every write waits for a person. [FINANCE_DATA.md](FINANCE_DATA.md) is the same system by kind of data: what comes from where, how often, and what leaves.
 
 ## Built: the matching core
 
