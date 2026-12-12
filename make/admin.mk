@@ -14,6 +14,8 @@ finance-period:  ## Sign a finance month off or reopen it, or list the states: A
 	python -m scripts.tools.finance_period $(ARGS)
 finance-export:  ## The open holds as CSV for the payment run: ARGS="holds --tenant ecorp"; needs `make up`
 	python -m scripts.tools.finance_export $(ARGS)
+finance-screen:  ## Screen a payment batch before it goes to the bank; writes nothing, exit 1 when it is not safe: ARGS="--tenant ecorp check batch.csv" (also `accounts import|verify|paid|list`); needs `make up`
+	python -m scripts.tools.finance_screen $(ARGS)
 
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
 	python -m scripts.jobs.tool_call_dedup_sweep

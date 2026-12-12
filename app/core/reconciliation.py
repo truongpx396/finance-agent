@@ -305,16 +305,26 @@ def reconcile(lines: Iterable[BankLine], invoices: Iterable[Invoice], vendors: V
     """One decision per line, in posting order. Never raises on a line it cannot place: that is an `UNMATCHED` with the reason."""
     everything = list(invoices)
     all_invoices = [inv for inv in everything if inv.kind is InvoiceKind.INVOICE]  # a credit note is never paid, so no payment is matched to one
-    by_key: dict[int, list[Invoice]] = defaultdict(list)
-    for inv in all_invoices:
-        key = invoice_key(inv.number)
-        if key is not None:
-            by_key[key].append(inv)
+    by_key = invoices_by_key(all_invoices)
     ledger = _Ledger()
     for note in everything:
         if note.kind is InvoiceKind.CREDIT_NOTE:
             ledger.credits.setdefault((note.vendor, note.currency), []).append(note)
     return [_decide(line, all_invoices, by_key, vendors, ledger) for line in sorted(lines, key=lambda ln: (ln.posted, ln.id))]
+
+
+def invoice_states(decisions: Iterable[Decision], invoices: Iterable[Invoice]) -> dict[str, tuple[str, Decimal]]:
+    """`invoice id -> (settled | partial | open, still owed)` after these decisions. A credit note is not here: it is not owed, and nothing is paid against it."""
+    payable = [inv for inv in invoices if inv.kind is InvoiceKind.INVOICE]
+    owed = {inv.id: inv.amount for inv in payable}
+    state = {inv.id: "open" for inv in payable}
+    for d in decisions:
+        for invoice_id in d.invoice_ids:
+            if d.outcome is Outcome.MATCHED:
+                state[invoice_id], owed[invoice_id] = "settled", Decimal(0)
+            elif d.outcome is Outcome.PARTIAL and d.residual is not None:
+                state[invoice_id], owed[invoice_id] = "partial", d.residual
+    return {inv_id: (state[inv_id], owed[inv_id]) for inv_id in state}
 
 
 def _unmatched(line: BankLine, reason: str) -> Decision:
@@ -345,9 +355,19 @@ def _second_payment(line: BankLine, vendor: str, invoices: list[Invoice], ledger
     )  # fmt: skip
 
 
-def _locate(ref: tuple[int, ...], line: BankLine, vendor: str, by_key: dict[int, list[Invoice]]) -> tuple[Invoice | None, str]:
-    """The invoice of `vendor` that a memo's reference names, in the line's currency, or None and the sentence that says why not."""
-    same_number = [i for i in by_key.get(ref[-1], []) if i.currency == line.currency and _names(ref, invoice_ref(i.number))]
+def invoices_by_key(invoices: Iterable[Invoice]) -> dict[int, list[Invoice]]:
+    """The payable invoices indexed by the serial of their number (a credit note is never paid, so it is not here): the lookup `locate_invoice` starts from."""
+    by_key: dict[int, list[Invoice]] = defaultdict(list)
+    for inv in invoices:
+        key = invoice_key(inv.number)
+        if key is not None and inv.kind is InvoiceKind.INVOICE:
+            by_key[key].append(inv)
+    return by_key
+
+
+def locate_invoice(ref: tuple[int, ...], currency: str, vendor: str, by_key: dict[int, list[Invoice]]) -> tuple[Invoice | None, str]:
+    """The invoice of `vendor` that a reference names, in `currency`, or None and the sentence that says why not. A bank memo and a payment file are read by the same rule."""
+    same_number = [i for i in by_key.get(ref[-1], []) if i.currency == currency and _names(ref, invoice_ref(i.number))]
     found = [i for i in same_number if i.vendor == vendor]
     if not found:
         owners = sorted({i.vendor for i in same_number})
@@ -369,7 +389,7 @@ def _decide_several(line: BankLine, refs: list[tuple[int, ...]], resolved: tuple
     vendor = resolved[0]
     invoices: list[Invoice] = []
     for ref in refs:
-        inv, why = _locate(ref, line, vendor, by_key)
+        inv, why = locate_invoice(ref, line.currency, vendor, by_key)
         if inv is None:
             return _unmatched(line, f"{names}, but for invoice {ref_text(ref)} {why}")
         invoices.append(inv)
@@ -429,7 +449,7 @@ def _decide(line: BankLine, invoices: list[Invoice], by_key: dict[int, list[Invo
         ref = refs[0]
         if resolved is None:
             return _unmatched(line, f"the memo names invoice {ref_text(ref)} but {line.counterparty!r} is not a known vendor")
-        found, why = _locate(ref, line, resolved[0], by_key)
+        found, why = locate_invoice(ref, line.currency, resolved[0], by_key)
         if found is None:
             return _unmatched(line, f"the memo names invoice {ref_text(ref)} but {why}")
         inv, rule = found, f"invoice number {ref_text(ref)} in the memo"

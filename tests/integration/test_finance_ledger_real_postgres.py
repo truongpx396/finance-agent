@@ -11,6 +11,7 @@ import psycopg
 import pytest
 from psycopg import errors as pg_errors
 
+from app.core.payment_screen import BatchLine, KnownAccount
 from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
 from app.core.statements import Statement
 from app.domains.finance import store
@@ -19,6 +20,7 @@ from app.domains.finance.ports import (
     PeriodClosedError,
     PeriodStateError,
     StatementRefusedError,
+    StoredBatch,
 )
 from tests.containers import ensure_postgres
 from tests.integration.schema_reapply import reapply
@@ -37,7 +39,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def ledger(monkeypatch, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "42-finance-ledger-dimensions.sql", "43-finance-statements-and-periods.sql", "44-finance-actions-lifecycle.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "42-finance-ledger-dimensions.sql", "43-finance-statements-and-periods.sql", "44-finance-actions-lifecycle.sql", "45-finance-payment-screen.sql"):
         await reapply(appdata_url, script)  # the cached container may predate them; twice is safe
 
     @asynccontextmanager
@@ -391,3 +393,44 @@ async def test_the_span_of_a_tenants_lines_is_its_first_and_last_day_and_empty_i
 
     assert await ledger.bank_line_span(tenant) == (date(2026, 11, 2), date(2026, 11, 20))
     assert await ledger.bank_line_span(_tenant()) is None
+
+
+async def test_vendor_accounts_are_per_tenant_new_ones_are_counted_and_last_paid_only_moves_forward(ledger):
+    mine, other = _tenant(), _tenant()
+
+    assert await ledger.import_accounts(mine, [("acme", "DE89370400440532013000", date(2026, 10, 15)), ("acme", "GB82WEST12345698765432", None)]) == 2
+    assert await ledger.import_accounts(mine, [("acme", "DE89370400440532013000", date(2026, 3, 1)), ("acme", "GB82WEST12345698765432", date(2026, 11, 1))]) == 0
+
+    assert await ledger.known_accounts(mine) == {
+        "acme": [KnownAccount("DE89370400440532013000", date(2026, 10, 15), None), KnownAccount("GB82WEST12345698765432", date(2026, 11, 1), None)]
+    }, "an older day changed nothing, and a day arrived for an account that had none"
+    assert await ledger.known_accounts(other) == {}
+
+
+async def test_verifying_an_account_adds_it_once_and_keeps_what_was_paid_on_it(ledger, appdata_url):
+    tenant = _tenant()
+    await ledger.import_accounts(tenant, [("acme", "DE89370400440532013000", date(2026, 10, 15))])
+
+    assert await ledger.verify_account(tenant, "acme", "GB82WEST12345698765432", "controller", date(2026, 11, 28)) is True
+    assert await ledger.verify_account(tenant, "acme", "DE89370400440532013000", "controller", date(2026, 11, 29)) is False, "an account already there is updated, not added"
+
+    known = {k.account: k for k in (await ledger.known_accounts(tenant))["acme"]}
+    assert known["DE89370400440532013000"] == KnownAccount("DE89370400440532013000", date(2026, 10, 15), date(2026, 11, 29))
+    assert known["GB82WEST12345698765432"] == KnownAccount("GB82WEST12345698765432", None, date(2026, 11, 28))
+    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+        row = await (await conn.execute("SELECT verified_by FROM fin_vendor_accounts WHERE tenant = %s AND account = %s", [tenant, "GB82WEST12345698765432"])).fetchone()
+    assert row == ("controller",)
+
+
+async def test_a_payment_batch_is_kept_once_under_its_digest_read_back_whole_and_seen_by_its_tenant_only(ledger):
+    mine, other = _tenant(), _tenant()
+    lines = (BatchLine(1, "Acme Corp", "DE89 3704", Decimal("900.00"), "USD", "INV-0110", ""), BatchLine(2, "Globex", "GB82", Decimal("5"), "JPY", "", "INV-1"))
+    batch = StoredBatch("3f2a9c1b04de", "maya", None, lines, (("row 3", "amount is missing"),))
+
+    assert await ledger.record_batch(mine, batch) is True
+    assert await ledger.record_batch(mine, batch) is False, "the same file is the same row"
+
+    read = await ledger.batch(mine, "3f2a9c1b04de")
+    assert read is not None and (read.lines, read.unread, read.submitted_by) == (lines, (("row 3", "amount is missing"),), "maya") and read.submitted_at is not None
+    assert await ledger.batch(other, "3f2a9c1b04de") is None
+

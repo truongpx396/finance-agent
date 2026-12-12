@@ -5,6 +5,7 @@ nothing, and `usecases.resolve_period` settles which period the figures are for 
 by `app/core/reconciliation.py` over the tenant's ledger (the model adds nothing up), and every output ends with a `Source:` line naming the tables, the period and the row
 counts, so an answer can say where it came from. Text a bank or a vendor wrote (a payer's name, a memo, the reason a row was refused) goes inside the untrusted frame.
 """
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -28,6 +29,7 @@ from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
 from app.core.tool_schema import ToolArgs
 from app.core.untrusted import frame_untrusted
 from app.domains.finance.ports import PeriodUnresolvedError
+from app.domains.finance.screen_report import MAX_ROWS, blocks, header
 from app.domains.finance.usecases import (
     PeriodResult,
     ResolvedPeriod,
@@ -36,6 +38,7 @@ from app.domains.finance.usecases import (
     month_states,
     reconcile_period,
     resolve_period,
+    screen_stored,
 )
 from app.domains.shared.mail_tools import make_mail_tools
 from app.domains.shared.policy import ActionAllowlistPolicy
@@ -50,6 +53,7 @@ FINANCE_POLICY = ActionAllowlistPolicy(
             "list_exceptions",
             "find_duplicate_payments",
             "vendor_position",
+            "screen_payment_batch",
             "hold_payment",
             "release_hold",
             "list_pending_actions",
@@ -322,9 +326,48 @@ async def vendor_position(vendor: str, config: RunnableConfig) -> str:
     return await arun_with_timeout(_vendor_position_impl, vendor, ctx)
 
 
+class ScreenBatchArgs(BaseModel):
+    batch_id: str = Field(..., description="The batch's id, twelve lowercase hex characters, exactly as the system message (`batch-<id>`) or the person gave it.")
+
+    @field_validator("batch_id")
+    @classmethod
+    def _an_id(cls, v: str) -> str:
+        v = v.strip().removeprefix("batch-")
+        if not re.fullmatch(r"[0-9a-f]{12}", v):
+            raise ValueError("a batch id is twelve lowercase hex characters")
+        return v
+
+
+async def _screen_payment_batch_impl(batch_id: str, ctx: SecurityCtx) -> str:
+    found = await screen_stored(ctx["tenant"], batch_id)
+    if found is None:
+        return f"No payment batch {batch_id} is kept for this tenant, so nothing was screened. A batch is kept when a person submits it (make finance-batch)."
+    stored, verdict = found
+    flagged = blocks(stored.lines, verdict, only_flagged=True)
+    shown = flagged[:MAX_ROWS]
+    more = f"\n{len(flagged) - MAX_ROWS} more flagged payment(s) are not shown." if len(flagged) > MAX_ROWS else ""
+    rows = f"\n{frame_untrusted(chr(10).join(shown))}{more}" if shown else ""
+    source = (
+        f"Source: fin_payment_batches (batch {stored.id}, {len(stored.lines)} payment(s), submitted by {stored.submitted_by}), checked against fin_invoices, fin_bank_lines, "
+        "fin_pending_actions (open holds) and fin_vendor_accounts as they are now; every verdict is computed by code."
+    )
+    return f"{header(verdict)}{rows}\n{source}"
+
+
+@tool(args_schema=ScreenBatchArgs)
+async def screen_payment_batch(batch_id: str, config: RunnableConfig) -> str:
+    """Screens a payment batch a person submitted, line by line, against the books as they are now: a held invoice, an invoice already paid, more than is owed, a payee that is not a vendor, a mistyped
+    IBAN, an account that is not the one the vendor was last paid on. It lists only the payments that are not clean and says whether the batch is safe to send; it writes nothing and never
+    changes whether a batch is safe. The verdicts are the code's, so quote them as written."""
+    ctx = ctx_or_refuse(config, "screen_payment_batch")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await arun_with_timeout(_screen_payment_batch_impl, batch_id, ctx)
+
+
 # The two read-only tools a mail run reads its item with (specs/033, app/domains/shared/mail_tools.py); the playbook `mail-vendor-bank-change` uses them.
 _MAIL_TOOLS = make_mail_tools(FINANCE_POLICY, "finance")
 
-TOOLS = [reconciliation_summary, list_exceptions, find_duplicate_payments, vendor_position, *_MAIL_TOOLS]
+TOOLS = [reconciliation_summary, list_exceptions, find_duplicate_payments, vendor_position, screen_payment_batch, *_MAIL_TOOLS]
 
 TOOL_CAPABILITIES = {t.name: "read_only" for t in TOOLS}
