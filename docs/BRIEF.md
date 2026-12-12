@@ -10,7 +10,28 @@ The costly mistakes happen between three places that never see each other. The v
 - **Paying twice.** Benchmarks put duplicate and erroneous payments at 0.8–2% of disbursements, a range that also counts wrong-amount and wrong-vendor payments ([CFO.com, citing APQC](https://www.cfo.com/accounting-tax/2020/03/metric-of-the-month-detect-and-prevent-duplicate-or-erroneous-payments/)). QuickBooks warns only when the same vendor gets the same bill number twice ([community](https://quickbooks.intuit.com/community/other-questions-9/warn-about-duplicate-bill-numbers-from-same-vendor-not-working-375015)).
 - **The lines no tool places.** One payment for several invoices, a fee taken off, a payer who is not the vendor. These are the cases accountants still handle by hand.
 
-The intended user is a finance team, or a bookkeeping firm serving several clients (the runtime is multi-tenant), that pays from QuickBooks, Xero or the bank portal and has no AP platform such as BILL, Ramp or Tipalti. This customer is a hypothesis. Nobody in it has been asked.
+## Who would use it and pay for it
+
+These customers are hypotheses. Nobody in them has been asked yet.
+
+| | Who uses it | Who pays | Why |
+|---|---|---|---|
+| **First: bookkeeping and accounting firms** that keep the books and pay bills for small clients | The bookkeeper | The firm owner, who bundles it into the client's monthly fee | One bookkeeper looks after 25 to 90 clients ([Pulse](https://pulserevops.com/knowledge/tk639)), so nobody knows every vendor. More than half of small firms run their close on spreadsheets and email ([Financial Cents](https://financial-cents.com/resources/guides/2026-bookkeeping-firm-tech-stack-report/)). The runtime is already multi-tenant: one tenant per client. |
+| **Second: small and lower-mid-size companies** with an owner, a controller or a team of one to three, paying from QuickBooks, Xero or the bank portal | The controller | The owner or CFO | More than half of BILL's small customers did AP by hand before buying it ([BILL survey](https://keyt.com/stacker-small-business/2026/11/23/accounts-payable-and-ar-automation-for-smbs-what-893-finance-teams-report/)). One bank-change fraud is money gone. |
+
+It is not for a company that pays everything through an AP platform such as BILL, Ramp or Tipalti, which already check duplicates and bank changes on their own payments. It is not for a business where the owner knows every bill, and it is not for an enterprise, where BlackLine and HighRadius already serve.
+
+**What they already use, and how this agent sits beside it:**
+
+| Need | What they use | This agent |
+|---|---|---|
+| The books | QuickBooks Online, Xero | Reads bills and vendors from them (not built). |
+| Bank data | The bank portal, statement files | Imports statements that must foot. camt.053, MT940 and bank-data providers are not built. |
+| Paying bills | The bank portal, the books' own bill pay, BILL or Melio | Would screen the payment batch before it is sent (not built). |
+| Bank-side fraud tools | Positive pay, ACH debit blocks, dual approval | Complements them: they cannot see a vendor's changed account. |
+| Receipts, categorisation, close tracking | Dext, Hubdoc, Booke; Financial Cents, Karbon, TaxDome | Leaves them alone. |
+
+**Price anchors, not a tested price:** practice tools for firms cost $10 to $50 per client per month ([Financial Cents](https://financial-cents.com/resources/articles/cost-of-accounting-practice-management-software/)). BILL lists $49 to $89 per user per month, plus payment fees ([BILL](https://bill.com/pricing)).
 
 ## The rule it is built around
 
@@ -65,7 +86,7 @@ A tool result carries bank lines (amounts, payer names and memos) and vendor nam
 
 ## Next steps, in order
 
-1. One real, anonymised year through the rules, to measure all of the above.
+1. Ten conversations, with five bookkeeping firm owners and five controllers. Ask how they verify a changed vendor account today, whether they have nearly paid one, how they catch a bill paid twice, and what they pay for now. Then one firm's real, anonymised month, run beside its own process, counting what the agent catches that they did not.
 2. Bank lines from statement files (camt.053, MT940, CSV), then from a bank-data provider.
 3. The holds enforced where the money leaves, and an ownership check before a release.
 4. One payment for several invoices, matched only when exactly one combination fits.
