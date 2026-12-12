@@ -133,7 +133,7 @@ async def test_another_tenants_email_does_not_back_a_hold(ledger, actions, mailb
 async def test_a_duplicate_hold_needs_no_email_and_the_tool_passes_the_reference_through(ledger, actions, mailbox):
     plain = await _hold_payment_impl("ERP-115", "likely_duplicate", None, CTX, "call-1")
     with_mail = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CTX, "call-2")
-    without = await _hold_payment_impl("ERP-106", "bank_details_changed", None, CTX, "call-3")
+    without = await _hold_payment_impl("ERP-108", "bank_details_changed", None, CTX, "call-3")
 
     assert plain.startswith("Recorded pending action #1") and with_mail.startswith("Recorded pending action #2")
     assert without.startswith("Not recorded:") and "mail_id" in without
@@ -152,9 +152,9 @@ async def test_a_person_who_proposes_more_holds_than_the_cap_in_a_day_is_refused
     monkeypatch.setattr(settings, "finance_max_holds_per_day", 2)
     first = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
     second = await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-2")
-    third = await usecases.hold_payment("ecorp", "controller", "ERP-106", "bank_details_changed", "call-3", "VB-1")
+    third = await usecases.hold_payment("ecorp", "controller", "ERP-108", "bank_details_changed", "call-3", "VB-1")
     replay = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-4", "VB-1")
-    other = await usecases.hold_payment("ecorp", "someone-else", "ERP-106", "bank_details_changed", "call-5", "VB-1")
+    other = await usecases.hold_payment("ecorp", "someone-else", "ERP-108", "bank_details_changed", "call-5", "VB-1")
 
     assert (first.status, second.status) == ("recorded", "recorded")
     assert third.status == "refused" and "limit is 2" in third.why and "FINANCE_MAX_HOLDS_PER_DAY" in third.why
@@ -167,7 +167,7 @@ async def test_a_released_hold_still_counts_toward_the_cap(ledger, actions, mail
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
     await usecases.release_hold("ecorp", "controller", "ERP-9", "the vendor confirmed it")
 
-    again = await usecases.hold_payment("ecorp", "controller", "ERP-106", "bank_details_changed", "call-2", "VB-1")
+    again = await usecases.hold_payment("ecorp", "controller", "ERP-108", "bank_details_changed", "call-2", "VB-1")
 
     assert again.status == "refused", "otherwise hold, release, hold, release would get round it"
 

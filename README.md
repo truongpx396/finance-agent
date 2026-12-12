@@ -55,10 +55,10 @@ read and correct, and an exact amount. Every decision carries the sentence that 
 
 | Outcome | Meaning |
 |---|---|
-| `matched` | Number and amount agree. Flagged for review when the payer's name was only *close* to one in the vendor table |
+| `matched` | Number and amount agree, for one invoice or for several the memo names whose open amounts add up to the payment exactly. Flagged for review when the payer's name was only *close* to one in the vendor table |
 | `partial` | Less than the open amount: the rest is still owed. The reason is a hint for a person to confirm, never a settlement: the shortfall equals a credit note of the vendor's, or is 1, 2, 3 or 5% of the invoice (an early-payment discount) |
 | `duplicate` | A second payment of an invoice already settled, or one of the same amount to a vendor within 14 days with no invoice number ("possibly a second payment of it") |
-| `unmatched` | No rule could place it: one transfer for several invoices, two open invoices of one amount, an overpayment, a payer other than the invoice's vendor, an unknown payer |
+| `unmatched` | No rule could place it: a transfer for several invoices that does not add up (the reason gives the difference), two open invoices of one amount, an overpayment, a payer other than the invoice's vendor, an unknown payer |
 
 The seeded month plants the problems real statements have, and the cleaning step reports what it left out (`bank_b: 2 of 48 rows excluded: B-BAD1 (amount is missing); …`) instead of repairing it:
 
@@ -167,7 +167,7 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 ## 🚧 Known gaps
 
 - The agent has not been run against a live model on the finance tools; the tests drive them directly. `make prompt-check` and a live run are the check for the prompt and the tool descriptions.
-- Matching is exact-amount and vendor-name based. Not covered: one payment for several invoices with no numbers in the memo, an invoice split across payers, conversion between invoice and payment currency, fuzzy matching of memos.
+- Matching is exact-amount and vendor-name based. Not covered: one payment for several invoices with no numbers in the memo (the amount is named as a hint, never settled), an invoice split across payers, conversion between invoice and payment currency, fuzzy matching of memos.
 - Nothing reads the pending-actions table yet, so a hold blocks nothing until a payment run does; there is no tool or job that lifts one. The classifier's choice of `vendor_billing` is scripted in the mail-catalog replay and unmeasured against a model.
 - The ledger is loaded by a script from the seeded month. There is no ERP or bank-feed connector (camt.053, MT940, BAI2, Plaid, a NetSuite or Xero API); a pilot's first step is one of them, read-only.
 - One tenant's whole ledger is decided on each call. Fine for a month of a mid-size company; a year of a large one would want the decisions stored.

@@ -219,9 +219,94 @@ def test_a_fuzzy_vendor_name_matches_but_is_left_for_a_person_to_confirm():
     assert (d.outcome, d.needs_review) == (Outcome.MATCHED, True)
 
 
-def test_a_payment_covering_two_invoices_is_split_by_a_person_not_guessed():
-    [d] = reconcile([line(1, "200.00", "INV-0001 INV-0002")], [inv(1), inv(2)], VENDORS)
-    assert d.outcome is Outcome.UNMATCHED
+def test_a_payment_naming_several_invoices_settles_them_all_when_what_is_open_adds_up_exactly():
+    [d] = reconcile([line(1, "300.00", "INV 1 AND 2, 3")], [inv(1), inv(2, amount="80.00"), inv(3, amount="120.00")], VENDORS)
+
+    assert (d.outcome, d.invoice_ids, d.needs_review) == (Outcome.MATCHED, ("ERP-1", "ERP-2", "ERP-3"), False)
+    assert "add" not in d.reason and "300.00 USD open on 3 invoices" in d.reason
+
+
+def test_each_invoice_of_a_several_invoice_payment_is_settled_so_a_second_payment_of_it_is_seen():
+    first, second = reconcile([line(1, "200.00", "INV-0001 INV-0002", day=1), line(2, "200.00", "INV-0001 INV-0002", day=3)], [inv(1), inv(2)], VENDORS)
+
+    assert first.outcome is Outcome.MATCHED
+    assert (second.outcome, second.invoice_ids) == (Outcome.DUPLICATE, ("ERP-1", "ERP-2"))
+    assert "were already settled by L1" in second.reason
+
+
+def test_a_payment_that_settled_one_of_the_named_invoices_before_is_left_for_a_person():
+    pays_one, pays_both = reconcile([line(1, "100.00", "INV-0001", day=1), line(2, "200.00", "INV-0001 INV-0002", day=3)], [inv(1), inv(2)], VENDORS)
+
+    assert pays_one.outcome is Outcome.MATCHED
+    assert pays_both.outcome is Outcome.UNMATCHED and "INV-0001 was already settled by L1" in pays_both.reason
+
+
+def test_an_earlier_part_payment_counts_against_what_is_open_on_a_named_invoice():
+    first, second = reconcile([line(1, "40.00", "INV-0001", day=1), line(2, "160.00", "INV-0001 INV-0002", day=3)], [inv(1), inv(2)], VENDORS)
+
+    assert first.outcome is Outcome.PARTIAL
+    assert (second.outcome, second.invoice_ids) == (Outcome.MATCHED, ("ERP-1", "ERP-2"))  # 60.00 still open on the first and 100.00 on the second
+
+
+@pytest.mark.parametrize(("paid", "difference"), [("290.00", "10.00 short"), ("310.00", "10.00 over")])
+def test_several_invoices_that_do_not_add_up_are_never_split_by_a_guess(paid, difference):
+    [d] = reconcile([line(1, paid, "INV-0001 INV-0002 INV-0003")], [inv(1), inv(2), inv(3)], VENDORS)
+
+    assert d.outcome is Outcome.UNMATCHED and d.invoice_ids == ()
+    assert f"add up to 300.00 USD, but {paid} was paid, {difference}" in d.reason
+
+
+def test_a_shortfall_on_several_invoices_names_a_credit_note_of_the_same_size_and_never_applies_it():
+    note = Invoice("ERP-9", "acme", "CN-0009", Decimal("10.00"), "USD", InvoiceKind.CREDIT_NOTE)
+
+    [d] = reconcile([line(1, "190.00", "INV-0001 INV-0002")], [inv(1), inv(2), note], VENDORS)
+
+    assert d.outcome is Outcome.UNMATCHED and "equals credit note CN-0009" in d.reason
+
+
+@pytest.mark.parametrize(
+    ("memo", "payer", "says"),
+    [
+        ("INV-0001 INV-0099", "ACME CORP", "for invoice 99 the payer is acme and there is no such invoice"),
+        ("INV-0001 INV-0004", "ACME CORP", "for invoice 4 the payer is acme and it belongs to initech"),
+        ("INV-0001 INV-0002", "SOMEONE ELSE LLC", "not a known vendor"),
+        ("INV-0001 INV 1", "ACME CORP", ""),  # the same invoice twice is one name: it is the single-invoice rule
+    ],
+)
+def test_a_named_invoice_that_is_not_the_payers_stops_the_whole_payment(memo, payer, says):
+    [d] = reconcile([line(1, "100.00" if not says else "200.00", memo, payer=payer)], [inv(1), inv(2), inv(4, "initech")], VENDORS)
+
+    if says:
+        assert d.outcome is Outcome.UNMATCHED and says in d.reason
+    else:
+        assert d.invoice_ids == ("ERP-1",)
+
+
+def test_one_invoice_named_two_ways_is_not_two_invoices():
+    [d] = reconcile([line(1, "100.00", "INV-2026-0114 AND 114")], [inv(1, number="INV-2026-0114")], VENDORS)
+
+    assert (d.outcome, d.invoice_ids) == (Outcome.MATCHED, ("ERP-1",))
+
+
+def test_a_payment_with_no_invoice_number_that_equals_two_open_invoices_names_them_and_settles_nothing():
+    [d] = reconcile([line(1, "180.00", "PMT ACME")], [inv(1, amount="100.00"), inv(2, amount="80.00"), inv(3, amount="500.00")], VENDORS)
+
+    assert d.outcome is Outcome.UNMATCHED and d.invoice_ids == ()
+    assert "equals what is open on INV-0001 and INV-0002 together: a person confirms and splits it" in d.reason
+
+
+def test_two_sets_of_invoices_that_add_up_to_the_same_payment_are_not_guessed_between():
+    [d] = reconcile([line(1, "180.00", "PMT ACME")], [inv(1, amount="100.00"), inv(2, amount="80.00"), inv(3, amount="90.00"), inv(4, amount="90.00")], VENDORS)
+
+    assert d.outcome is Outcome.UNMATCHED and "together" not in d.reason
+
+
+def test_a_several_invoice_payment_before_one_of_them_was_issued_is_flagged():
+    late = Invoice("ERP-2", "acme", "INV-0002", Decimal("100.00"), "USD", issued=date(2026, 11, 20))
+
+    [d] = reconcile([line(1, "200.00", "INV-0001 INV-0002", day=5)], [inv(1), late], VENDORS)
+
+    assert (d.outcome, d.needs_review) == (Outcome.MATCHED, True) and "before INV-0002 was issued" in d.reason
 
 
 def test_overpayment_is_never_applied():
