@@ -18,13 +18,17 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from itertools import combinations
 
-# Decimal places a currency's amounts carry (ISO 4217 minor units, checked against SIX's list of 2026-09-17). A VND or JPY amount with a fraction is a bad row, not a
-# rounding to do. A currency is here only if the ledger can hold it: `fin_*.amount` is NUMERIC(20, 2), so the 3-decimal ones (BHD, IQD, JOD, KWD, LYD, OMR, TND) are left out
-# rather than silently rounded; a row in any currency not listed is excluded and reported.
-CURRENCY_EXPONENT: Mapping[str, int] = {
-    "USD": 2, "EUR": 2, "GBP": 2, "CHF": 2, "CAD": 2, "AUD": 2, "NZD": 2, "SGD": 2, "HKD": 2, "CNY": 2, "INR": 2, "SEK": 2, "NOK": 2,
-    "DKK": 2, "PLN": 2, "CZK": 2, "MXN": 2, "BRL": 2, "ZAR": 2, "AED": 2, "THB": 2, "MYR": 2, "PHP": 2, "JPY": 0, "KRW": 0, "VND": 0,
-}  # fmt: skip
+# Decimal places a currency's amounts carry (ISO 4217 minor units, from SIX's list of 2026-09-17, without the funds codes: BOV, CHE, CHW, MXV, USN, UYI, COU). A VND or JPY amount with a fraction is a
+# bad row, not a rounding to do. A currency is here only if the ledger can hold it: `fin_*.amount` is NUMERIC(20, 2), so the 3-decimal ones (BHD, IQD, JOD, KWD, LYD, OMR, TND) and the 4-decimal
+# ones (CLF, UYW) are left out rather than silently rounded; a row in any currency not listed is excluded and reported. A bank's HUF, RON, SEK or TRY must be here, or its whole statement is refused.
+_TWO_DECIMALS = (
+    "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CNY COP CRC CUP CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS"
+    "GIP GMD GTQ GYD HKD HNL HTG HUF IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK"
+    "NPR NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD UYU UZS VED VES WST"
+    "XAD XCD XCG YER ZAR ZMW ZWG"
+).split()
+_NO_DECIMALS = ("BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF").split()
+CURRENCY_EXPONENT: Mapping[str, int] = {**dict.fromkeys(_TWO_DECIMALS, 2), **dict.fromkeys(_NO_DECIMALS, 0)}
 
 # A payment of the same amount to the same vendor this soon after one settled an invoice, with no open invoice left to take it and no invoice number in its memo, is
 # reported as a possible second payment of that invoice. Policy, not mathematics: a person looks at every one.

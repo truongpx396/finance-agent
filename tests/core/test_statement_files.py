@@ -150,6 +150,46 @@ class TestMt940:
         _foots(parsed)
 
 
+def _mt(*entries: str, opening: str = "C261031EUR1000,00", closing: str = "C261130EUR1100,00", header: str = ":25:NL91ABNA0417164300\n") -> str:
+    return f":20:T1\n{header}:60F:{opening}\n" + "\n".join(entries) + f"\n:62F:{closing}\n-\n"
+
+
+class TestMt940AsRealBanksWriteIt:
+    """Each case is a layout a bank's real file had that the first reader refused or misread, found by running third-party sample files through it (pattern 191). The content is invented."""
+
+    def test_an_entry_date_of_four_blanks_is_a_booking_on_the_value_date(self):
+        [parsed] = parse_mt940(_mt(":61:261102    CD100,00NMSCNONREF//B1\n:86:payment", closing="C261130EUR1100,00"))  # Citi: blanks where the MMDD would be, and the funds code D (USD) after the mark
+        assert [(ln.posted, ln.amount, ln.direction) for ln in parsed.lines] == [(date(2026, 11, 2), Decimal("100.00"), Direction.IN)]
+        _foots(parsed)
+
+    def test_a_transaction_type_may_begin_with_f_or_s_and_hold_blanks(self):
+        [parsed] = parse_mt940(_mt(":61:2611021102C60,5FMSC01916//NONREF\n:61:2611031103DF40,50S   X\n", closing="C261130EUR1020,00"))  # PostFinance's F and Sberbank's S with three blanks
+        assert [ln.amount for ln in parsed.lines] == [Decimal("60.50"), Decimal("40.50")]
+        _foots(parsed)
+
+    def test_a_banks_own_two_letter_tag_is_not_glued_to_the_account_before_it(self):
+        [parsed] = parse_mt940(_mt(":61:2611021102C100,00NTRFNONREF", header=":25:NL91ABNA0417164300\n:NS:22JOHN DOE\n23John Doe\n"))  # Sberbank's :NS: block
+        assert parsed.account == ACCOUNT
+
+    def test_a_bank_that_sends_one_narrative_line_per_86_keeps_all_of_them(self):
+        [parsed] = parse_mt940(_mt(":61:261102D100,00N0440121470966 W.P. Jansen\n:86:BETALINGSKENM. 123456789\n:86:FACTUURNUMMER INV-2026-0114\n", closing="C261130EUR900,00"))  # Rabobank
+        assert "INV-2026-0114" in parsed.lines[0].memo and "123456789" in parsed.lines[0].memo
+
+    def test_an_86_after_the_closing_balance_is_about_the_statement_and_not_the_last_line(self):
+        text = _mt(":61:2611021102C100,00NTRFNONREF\n:86:the payment's own text") .replace("-\n", ":86:D000004C000002D25,24C28,71\n-\n")  # ING's totals line
+        [parsed] = parse_mt940(text)
+        assert parsed.lines[0].memo == "the payment's own text"
+
+    def test_the_currencies_a_bank_statement_is_in_are_known(self):
+        [parsed] = parse_mt940(_mt(":61:261102CF2402,00NTRFNONREF", opening="C261031HUF627311,30", closing="C261130HUF629713,30"))  # a Hungarian bank
+        assert (parsed.currency, parsed.closing) == ("HUF", Decimal("629713.30"))
+        _foots(parsed)
+
+    def test_a_currency_the_ledger_cannot_hold_without_rounding_is_still_refused(self):
+        with pytest.raises(StatementFileError, match="KWD"):
+            parse_mt940(_mt(":61:261102C1,000NTRFNONREF", opening="C261031KWD0,000", closing="C261130KWD1,000"))
+
+
 class TestCamt053:
     def test_a_statement_is_read_and_foots(self):
         [parsed] = parse_camt053(_camt())
@@ -160,6 +200,12 @@ class TestCamt053:
             ("3", date(2026, 11, 10), Decimal("125.50"), Direction.OUT, "Globex GmbH", "INV-0107"),
         ]
         _foots(parsed)
+
+    def test_a_date_written_straight_in_the_element_is_read(self):
+        raw = _camt().decode().replace("<Dt><Dt>2026-11-01</Dt></Dt>", "<Dt>2026-11-01</Dt>").replace("<Dt><Dt>2026-11-30</Dt></Dt>", "<Dt>2026-11-30</Dt>")  # openpetra's test file: no inner Dt in a balance
+        assert raw.count("<Dt>2026-11-01</Dt>") == 1 and "<Dt><Dt>2026-11-01" not in raw
+        [parsed] = parse_camt053(raw.encode())
+        assert (parsed.opening, parsed.closing, parsed.end) == (Decimal("1000.00"), Decimal("1174.50"), date(2026, 11, 30))
 
     def test_the_newer_schema_with_a_nested_party_and_a_coded_status(self):
         raw = _camt(status="<Sts><Cd>BOOK</Cd></Sts>", party="<Dbtr><Pty><Nm>Acme Corp</Nm></Pty></Dbtr>")

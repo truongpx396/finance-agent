@@ -100,9 +100,9 @@ def _start(opening_day: date, lines: Sequence[BankLine]) -> date:
 # ---- MT940 -------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 _ENVELOPE = re.compile(r"\{4:\s*(.*?)\s*-\s*\}", re.DOTALL)
-_TAG = re.compile(r"^:(\d{2}[A-Z]?):(.*)$")
+_TAG = re.compile(r"^:(\d{2}[A-Z]?|[A-Z]{2}):(.*)$")  # two capitals is a bank's own tag (Sberbank's :NS:): it is read as a tag and ignored, so its text is not glued to the account before it
 _BALANCE = re.compile(r"^([CD])(\d{6})([A-Z]{3})(\d[\d,]*)$")
-_ENTRY = re.compile(r"^(\d{6})(\d{4})?(R?[CD])([A-Z])?(\d[\d,]*)N([A-Z0-9]{3})(.*)$")
+_ENTRY = re.compile(r"^(\d{6})(?:(\d{4})|\s{4})?(R?[CD])([A-Z])?(\d[\d,]*)[NSF]([A-Z0-9 ]{3})(.*)$")  # the entry date may be four blanks (Citi), the type code starts with N, S or F and may hold blanks (PostFinance, Sberbank)
 _KEY = r"/(?!USTD/|STRD/|SCOR/)[A-Z]{4}/"  # a SWIFT structured field's tag (/NAME/, /REMI/, /TRTP/, /EREF/ ...): any four capitals between slashes, because every bank adds its own; USTD, STRD and SCOR are the remittance's own kinds
 _SEPA_PURPOSE = re.compile(r"SVWZ\+(.*?)(?=(?:EREF|KREF|MREF|CRED|DEBT|COAM|OAMT|ABWA|ABWE|IBAN|BIC)\+|$)")  # the German SEPA text key: the payer's own remittance text after SVWZ+
 
@@ -197,8 +197,9 @@ def _mt_blocks(tags: Sequence[tuple[str, str]]) -> list[_Block]:
             current.closing = (tag, *_mt_balance(value, "closing"))
         elif tag == "61" and current.entries is not None:
             current.entries.append([value, ""])
-        elif tag == "86" and current.entries:
-            current.entries[-1][1] = value
+        elif tag == "86" and current.entries and current.closing is None:  # an :86: after the closing balance is about the statement, not about its last line
+            last = current.entries[-1]
+            last[1] = f"{last[1]}\n{value}" if last[1] else value  # some banks (Rabobank) send one :86: per line of narrative
     return blocks
 
 
@@ -269,8 +270,10 @@ def parse_mt940(text: str) -> list[ParsedStatement]:
 
 
 def _camt_day(node: xml_read.Node | None) -> date | None:
-    """A date element holds `Dt` (a day) or `DtTm` (a moment): the day is the first ten characters of either."""
+    """A date element holds `Dt` (a day) or `DtTm` (a moment): the day is the first ten characters of either. Some software writes the day straight in the element (openpetra's test file), so that is read too."""
     raw = xml_read.text(xml_read.first(node, "Dt")) or xml_read.text(xml_read.first(node, "DtTm"))
+    if not raw and node is not None and len(node) == 0:
+        raw = xml_read.text(node)
     return parse_date(raw[:10], _ISO) if raw else None
 
 

@@ -14,8 +14,13 @@ Bank statements in the layouts banks really send, for the readers in `app/core/s
 | `us-bank-newest-first.csv` | A US bank's CSV with the newest line first | Check the running balance from the newest end, and take opening and closing from it |
 | `wise-eur.csv` | An e-money account's CSV: payer and payee in separate columns, a card merchant, a running balance | Pick the counterparty by the direction of the money |
 
+## Other people's files
+
+On 2026-12-12 the readers were also run, by hand, on 22 sample files other people wrote: the python `mt-940` project's test fixtures (statements from Dutch, German, Swiss, Polish, Hungarian and US banks, partly anonymised or edited by their authors) and four ERP projects' camt.053 test files. They are not in this repository (they carry their own licences). The result, the six reader gaps it found and what the 14 statements that do not foot turned out to be are in `docs/TOOL_PATTERNS.md` pattern 191. To repeat it, fetch a few into a folder of your own and run `make finance-statement ARGS="--check file.sta"` (a file with several accounts needs `--account IBAN=label` for each).
+
 ## What is not known
 
+- **No customer's file has been read, and no real bank CSV at all.** A bank's CSV is the format most likely to differ from what is written here.
 - The US CSV column names (`Details,Posting Date,Description,Amount,Type,Balance,Check or Slip #` and `Date,Description,Amount,Running Bal.`) are the ones those banks' exports are widely described as using. They were **not checked against an official export**; a bank can rename a column, and the reader then says which column it could not find rather than guessing.
 - A bank's MT940 differs from its neighbour's in small things the published guides do not all list (how a reference is cut, which tags a free-text `:86:` leaves out). The footing check, not these files, is what proves a real file read right: one that is read wrong does not foot, and nothing is stored.
 - These files are small on purpose. The year-long test (`make finance-year`) is the one that runs 24 of them together, and it too is made up (`scripts/tools/finance_year_data.py`).
