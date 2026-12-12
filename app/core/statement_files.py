@@ -380,26 +380,31 @@ def parse_camt053(raw: bytes) -> list[ParsedStatement]:
 # column of its kind (Wise has both a description and a payment reference). The names are the ones banks' own guides and exports use; a bank's column that is not here is a column this reader
 # does not use, never a column it guesses at.
 _COLUMNS: dict[str, tuple[str, ...]] = {
-    "date": ("date", "booking_date", "posting_date", "posted_date", "posted", "transaction_date", "buchungstag", "datum", "value_date"),
+    "date": ("date", "booking_date", "posting_date", "posted_date", "posted", "post_date", "transaction_date", "completed_date", "started_date", "buchungstag", "datum", "value_date"),  # Revolut: completed (the booking) before started
     "amount": ("amount", "betrag", "value", "amt", "transaction_amount"),
     "debit": ("debit", "withdrawal", "withdrawals", "paid_out", "money_out", "debit_amount", "soll"),
     "credit": ("credit", "deposit", "deposits", "paid_in", "money_in", "credit_amount", "haben"),
     "direction": ("direction", "dr_cr", "debit_credit", "credit_debit", "cr_dr"),
-    "counterparty": ("counterparty", "counterparty_name", "name", "merchant", "auftraggeber_beguenstigter", "beneficiary_name"),
+    "counterparty": ("counterparty", "counterparty_name", "name", "merchant", "auftraggeber_beguenstigter", "beguenstigter_zahlungspflichtiger", "beg_nstigter_zahlungspflichtiger", "beneficiary_name"),  # the last two spellings of a Sparkasse export
     "payer": ("payer", "payer_name", "sender", "from"),
     "payee": ("payee", "payee_name", "beneficiary", "recipient", "to"),
     "id": ("id", "transaction_id", "transferwise_id", "bank_reference", "bank_ref", "reference_id", "txn_id", "reference_number", "trace_number", "ref"),
     "balance": ("balance", "running_balance", "running_bal", "balance_after", "saldo"),
-    "currency": ("currency", "ccy", "cur", "waehrung"),
+    "currency": ("currency", "ccy", "cur", "waehrung", "w_hrung"),
+    "state": ("state", "status"),
 }
 _MEMO_COLUMNS = ("memo", "description", "narrative", "remittance", "transaction_details", "payment_reference", "reference", "additional_info", "verwendungszweck", "buchungstext")
 CSV_PRESETS: dict[str, SourceFormat] = {
     "iso": SourceFormat(date="%Y-%m-%d", decimal=".", thousands=","),  # 2026-11-02, 1,234.50
     "us": SourceFormat(date="%m/%d/%Y", decimal=".", thousands=","),  # 11/02/2026, 1,234.50 (US banks)
+    "us-short": SourceFormat(date="%m/%d/%y", decimal=".", thousands=","),  # 11/02/26, 1,234.50 (Chase card)
     "eu": SourceFormat(date="%d/%m/%Y", decimal=",", thousands="."),  # 02/11/2026, 1.234,50
     "eu-dash": SourceFormat(date="%d-%m-%Y", decimal=".", thousands=","),  # 02-11-2026, 1,234.50 (Wise)
     "de": SourceFormat(date="%d.%m.%Y", decimal=",", thousands="."),  # 02.11.2026, 1.234,50
+    "de-short": SourceFormat(date="%d.%m.%y", decimal=",", thousands="."),  # 02.11.26, 1.234,50 (a Sparkasse export)
 }
+_NOT_BOOKED = {"pending", "reverted", "declined", "failed", "cancelled", "canceled", "rejected", "reserved", "vorgemerkt"}  # a state that says the money has not moved (Revolut, a German bank's "vorgemerkt")
+_TIME_OF_DAY = re.compile(r"[T\s]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*Z?$")  # "2024-06-09 11:58:22": the day is what a statement is kept by
 _IN_WORDS, _OUT_WORDS = {"in", "credit", "cr", "c", "h"}, {"out", "debit", "dr", "d", "s"}  # H and S are Haben and Soll, a German bank's credit and debit
 _HEADER_SEARCH_ROWS = 40  # an export may open with an account summary (Bank of America's does) before the row of column names
 
@@ -482,6 +487,12 @@ def parse_statement_csv(text: str, options: CsvOptions) -> ParsedStatement:
     notes: list[str] = []
     for n, row in enumerate(rows[header + 1 :], start=1):
         cell = {field: (row[i] if i < len(row) else "") for field, i in cols.items()}
+        if cell.get("state", "").strip().casefold() in _NOT_BOOKED:
+            notes.append(f"row {n}: state {cell['state'].strip()!r}, not booked: left out")
+            continue
+        if not cell["date"].strip():  # pending rows of some banks (and Revolut's unfinished ones) have no booking date; if the bank counted them, the statement does not foot and is refused
+            notes.append(f"row {n}: no booking date, so not booked yet: left out")
+            continue
         try:
             currency = cell.get("currency", "").strip().upper() or options.currency
             money, direction = _csv_amount(cell, options, currency)
@@ -492,7 +503,7 @@ def parse_statement_csv(text: str, options: CsvOptions) -> ParsedStatement:
             if cell.get("balance", "").strip():
                 negative, magnitude = _signed(cell["balance"])
                 balance = parse_amount(magnitude, currency, options.fmt, allow_zero=True) * (-1 if negative else 1)
-            posted = parse_date(cell["date"], options.fmt)
+            posted = parse_date(_TIME_OF_DAY.sub("", cell["date"].strip()), options.fmt)
         except RowError as exc:
             unread.append((f"row {n}", str(exc)))
             continue

@@ -12,6 +12,7 @@ from app.core.reconciliation import (
     Direction,
     Invoice,
     Outcome,
+    SourceFormat,
     VendorDirectory,
     reconcile,
 )
@@ -89,6 +90,51 @@ def test_a_wise_export_names_the_payer_of_money_in_and_the_payee_of_money_out():
         ("CARD-1003", "Example SaaS", Direction.OUT),  # a card payment names its merchant
     ]
     assert (parsed.opening, parsed.closing) == (Decimal("20000.00"), Decimal("21485.00"))
+
+
+def test_a_monzo_export_has_no_balance_so_a_person_gives_the_opening_and_the_closing():
+    """Monzo's export (the header is the one public repos' real exports carry) has no balance column: the statement's own balances come from the person, and the file must foot to them."""
+    uk = SourceFormat(date="%d/%m/%Y", decimal=".", thousands=",")
+    with pytest.raises(Exception, match="does not state its balances"):
+        parse_statement_file("monzo-gbp.csv", (FILES / "monzo-gbp.csv").read_bytes(), CsvOptions(fmt=uk, account="main", currency="GBP", negative_is=Direction.OUT))
+    parsed = read("monzo-gbp.csv", CsvOptions(fmt=uk, account="main", currency="GBP", negative_is=Direction.OUT, opening=Decimal("20000.00"), closing=Decimal("20738.00")))
+    assert [(ln.id, ln.counterparty, ln.direction, ln.amount) for ln in parsed.lines] == [
+        ("tx_0000A1", "ACME LTD", Direction.IN, Decimal("3000.00")),
+        ("tx_0000A2", "Globex GmbH", Direction.OUT, Decimal("1500.00")),
+        ("tx_0000A3", "Umbrella Logistics", Direction.OUT, Decimal("750.00")),
+        ("tx_0000A4", "Amazon", Direction.OUT, Decimal("12.00")),  # paid in euros, kept in the account's pounds: the Amount column, not Local amount
+    ]
+
+
+def test_a_revolut_export_leaves_out_what_has_not_completed_and_ignores_the_time_of_day():
+    parsed = read("revolut-eur.csv", CsvOptions(fmt=CSV_PRESETS["iso"], account="main", currency="EUR", negative_is=Direction.OUT))
+    assert [(ln.posted, ln.direction, ln.amount) for ln in parsed.lines] == [
+        (date(2026, 11, 2), Direction.IN, Decimal("3000.00")),
+        (date(2026, 11, 5), Direction.OUT, Decimal("1500.00")),
+        (date(2026, 11, 12), Direction.OUT, Decimal("49.00")),
+    ]
+    assert (parsed.opening, parsed.closing) == (Decimal("20000.00"), Decimal("21451.00"))
+    assert sum("not booked" in n for n in parsed.notes) == 2  # the PENDING and the REVERTED row, named, not silently dropped
+
+
+def test_a_german_sparkasse_export_in_windows_1252_with_two_digit_years():
+    parsed = read("sparkasse-camt-eur.csv", CsvOptions(fmt=CSV_PRESETS["de-short"], account="main", currency="EUR", negative_is=Direction.OUT, opening=Decimal("10000.00"), closing=Decimal("11487.50")))
+    assert [(ln.posted, ln.counterparty, ln.amount) for ln in parsed.lines] == [
+        (date(2026, 11, 3), "Acme Corp", Decimal("3000.00")),
+        (date(2026, 11, 5), "Globex GmbH", Decimal("1500.00")),
+        (date(2026, 11, 30), "", Decimal("12.50")),
+    ]
+    assert any("Windows-1252" in n for n in parsed.notes) and "Kontoführung" in parsed.lines[2].memo
+
+
+def test_a_chase_card_export_is_kept_by_its_post_date_and_has_two_digit_years():
+    """A card statement is the account of what is owed: the balances a person gives are negative when money is owed, and a purchase is money out. The statement's day is the post date, not the swipe."""
+    parsed = read("chase-card-usd.csv", CsvOptions(fmt=CSV_PRESETS["us-short"], account="main", currency="USD", negative_is=Direction.OUT, opening=Decimal("-1000.00"), closing=Decimal("-644.49")))
+    assert [(ln.posted, ln.direction, ln.amount) for ln in parsed.lines] == [
+        (date(2026, 11, 2), Direction.OUT, Decimal("89.50")),  # swiped 11/01, posted 11/02
+        (date(2026, 11, 3), Direction.IN, Decimal("500.00")),
+        (date(2026, 11, 30), Direction.OUT, Decimal("54.99")),  # swiped 11/28, posted 11/30: in the month it posted
+    ]
 
 
 @pytest.mark.parametrize("name", ["ing-nl-mt940.sta", "abn-amro-mt940.sta", "german-mt940.sta", "iso-camt053-eur.xml"])

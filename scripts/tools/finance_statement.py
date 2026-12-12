@@ -4,7 +4,7 @@ MT940 (SWIFT), camt.053 (ISO 20022) and a bank's CSV go through the one import t
 balance exactly, or the whole file is sent back with how far off it is and nothing is stored. `--check` does only that, reads nothing from a database and stores nothing, so a file can be
 looked at on any machine before it is imported.
 
-The format is found from the content. A CSV does not say what it is, so it needs `--currency` and `--format` (`us`, `eu`, `eu-dash`, `de`, `iso`, or `--date-format` with `--decimal` and
+The format is found from the content. A CSV does not say what it is, so it needs `--currency` and `--format` (`us`, `us-short` (two-digit years), `eu`, `eu-dash`, `de`, `de-short`, `iso`, or `--date-format` with `--decimal` and
 `--thousands`), and when it has one signed amount column, `--negative out|in`: the same sign means opposite things on different banks, so it is never guessed. A file's own name for an
 account (an IBAN) is mapped to the ledger's with `--account IBAN=label`; a file with more than one account needs it.
 

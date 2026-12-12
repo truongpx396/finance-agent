@@ -310,6 +310,22 @@ class TestCsv:
             parse_statement_csv(text, _options(negative_is=Direction.OUT))
         assert "does not state its balances" not in str(caught.value)
 
+    def test_a_row_with_no_booking_date_is_not_booked_yet_and_is_left_out_and_said(self):
+        text = "Booking date;Amount;Description\n;-4,20;kiosk\n02/11/2026;500,00;payment\n"  # a pending row of some banks' exports has no date
+        parsed = parse_statement_csv(text, _options(negative_is=Direction.OUT, opening=Decimal("0"), closing=Decimal("500.00")))
+        assert [ln.memo for ln in parsed.lines] == ["payment"] and any("not booked yet" in n for n in parsed.notes) and not parsed.unread
+        _foots(parsed)
+
+    def test_a_time_of_day_after_the_date_is_not_part_of_the_day(self):
+        text = "Completed Date,Amount,Description\n2026-11-02 08:10:12,500.00,a\n2026-11-03T09:00:00Z,-100.00,b\n 2026-11-04 10:00:00,-50.00,c\n"
+        parsed = parse_statement_csv(text, CsvOptions(fmt=SOURCE_FORMATS["bank_a"], account="main", currency="USD", negative_is=Direction.OUT, opening=Decimal("0"), closing=Decimal("350.00")))
+        assert [ln.posted for ln in parsed.lines] == [date(2026, 11, 2), date(2026, 11, 3), date(2026, 11, 4)]
+
+    def test_a_row_whose_state_says_the_money_has_not_moved_is_left_out_and_said(self):
+        text = "Date,Amount,Description,State\n2026-11-02,500.00,a,COMPLETED\n2026-11-03,-100.00,b,PENDING\n2026-11-04,-50.00,c,DECLINED\n"
+        parsed = parse_statement_csv(text, CsvOptions(fmt=SOURCE_FORMATS["bank_a"], account="main", currency="USD", negative_is=Direction.OUT, opening=Decimal("0"), closing=Decimal("500.00")))
+        assert [ln.memo for ln in parsed.lines] == ["a"] and len([n for n in parsed.notes if "not booked" in n]) == 2
+
     def test_a_csv_with_no_balances_at_all_cannot_be_checked(self):
         with pytest.raises(StatementFileError, match="does not state its balances"):
             parse_statement_csv("Date;Amount;Description\n02/11/2026;5,00;a\n", _options(negative_is=Direction.OUT))
