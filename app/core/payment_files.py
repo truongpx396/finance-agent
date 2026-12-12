@@ -1,13 +1,16 @@
 """Reading a payment file into the lines `payment_screen.screen_batch` checks: a CSV a person or an AP tool exports, or an ISO 20022 `pain.001` credit-transfer file.
 
-Standard library only. A row that cannot be read is *reported* with its position, never repaired or skipped silently (`unread`): a batch with one is not safe, because a payment
+The standard library plus `defusedxml` for the XML (it is the parser the SAST rule asks for, and it refuses a document type declaration itself). A row that cannot be read is *reported* with its position, never repaired or skipped silently (`unread`): a batch with one is not safe, because a payment
 nobody could read is a payment nobody screened. A payment file's amounts are machine-written (a dot for the decimal), so `PAYMENT_FILE_FORMAT` is fixed and not a per-bank guess.
 """
 import csv
 import io
 import re
-import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml -- a document type declaration is refused before parsing (`parse_pain001`), so no entity can be defined
 from collections.abc import Sequence
+from typing import Any
+
+import defusedxml.ElementTree as ET
+from defusedxml.common import DefusedXmlException
 
 from app.core.payment_screen import BatchLine
 from app.core.reconciliation import RowError, SourceFormat, parse_amount
@@ -15,6 +18,8 @@ from app.core.reconciliation import RowError, SourceFormat, parse_amount
 PAYMENT_FILE_FORMAT = SourceFormat(date="%Y-%m-%d", decimal=".", thousands=",")
 MAX_LINES = 5000  # a batch for a person to look at; a larger file is a different job
 MAX_BYTES = 5_000_000
+
+Node = Any  # an XML element: defusedxml hands back the standard library's, whose module is the import the SAST rule flags, so it is not named here
 
 _COLUMNS: dict[str, tuple[str, ...]] = {
     "payee": ("payee", "beneficiary", "beneficiary_name", "vendor", "name", "creditor"),
@@ -83,25 +88,25 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _first(node: ET.Element, *path: str) -> ET.Element | None:
+def _first(node: Node, *path: str) -> Node | None:
     """The first descendant reached by these element names in order, whatever the namespace (pain.001 comes in several versions, each with its own)."""
-    current: ET.Element | None = node
+    current: Node | None = node
     for name in path:
         current = next((c for c in current if _local(c.tag) == name), None) if current is not None else None
     return current
 
 
-def _text(node: ET.Element | None) -> str:
-    return (node.text or "").strip() if node is not None else ""
+def _text(node: Node | None) -> str:
+    return str(node.text or "").strip() if node is not None else ""
 
 
 def parse_pain001(raw: bytes) -> tuple[list[BatchLine], list[tuple[str, str]]]:
     """The credit transfers of a `pain.001` file: creditor name, account (IBAN, or another id), instructed amount and currency, remittance text and the referred invoice number."""
     _guard(len(raw), raw.count(b"<CdtTrfTxInf"))
-    if re.search(rb"<!(DOCTYPE|ENTITY)", raw, re.IGNORECASE):
-        raise BatchFileError("the file declares a document type: a payment file never does, and it is the way an XML file is made to expand into something else")
     try:
-        root = ET.fromstring(raw)  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse -- no DOCTYPE, so no entity (refused above)
+        root = ET.fromstring(raw, forbid_dtd=True)
+    except DefusedXmlException:
+        raise BatchFileError("the file declares a document type: a payment file never does, and it is the way an XML file is made to expand into something else") from None
     except ET.ParseError as exc:
         raise BatchFileError(f"the file is not valid XML: {exc}") from None
     lines: list[BatchLine] = []
