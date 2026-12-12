@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from itertools import pairwise
 
 from app.core.reconciliation import BankLine, Direction
 
@@ -73,6 +74,20 @@ def statement_refusal(statement: Statement, lines: Sequence[BankLine], unreadabl
             f"{abs(gap)} {'more' if gap > 0 else 'less'} than the lines explain, so a line is missing or wrong"
         )
     return None
+
+
+def chain_gaps(statements: Sequence[Statement]) -> list[str]:
+    """Where one account's statements do not join: a statement must open with the balance the one before it closed with. A gap means a whole statement is missing (or one was restated),
+    which no single statement's own check can see. Said, not refused: a first statement has nothing before it, and a person decides what a gap is."""
+    gaps: list[str] = []
+    ordered = sorted(statements, key=lambda s: (s.account, s.currency, s.end))
+    for before, after in pairwise(ordered):
+        if (before.account, before.currency) == (after.account, after.currency) and after.opening != before.closing:
+            gaps.append(
+                f"account {after.account!r} ({after.currency}): the statement ending {before.end} closes at {before.closing} but the next one, ending {after.end}, opens at "
+                f"{after.opening}: a statement between them is missing, or one was restated"
+            )
+    return gaps
 
 
 def transition_refusal(current: PeriodState, target: PeriodState) -> str | None:

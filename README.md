@@ -43,8 +43,8 @@ question ──► model picks a typed, read-only tool ──► tool reads the 
 | | |
 |---|---|
 | **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`hold_payment`, `release_hold`) in a pending-actions table, a payment-batch screen (a CSV or pain.001 file checked line by line against the books; a changed vendor account is blocked until a person confirms it by phone), the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
-| **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or bank-feed connector |
-| **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or bank-feed integration (the ledger is loaded by a script) |
+| **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or live bank-feed connector (a statement *file* is read: MT940, camt.053, CSV) |
+| **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or live bank-feed integration (a person hands over the files) · a real bank's file: the statement readers were built and tested on invented content in the layouts banks publish |
 
 The reasoning, the planted problems and the open gaps are in [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md).
 
@@ -113,6 +113,8 @@ make up                                             # Postgres, Redis, Qdrant, L
 make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
 make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for the payment run to skip
 make finance-screen ARGS="--tenant ecorp check batch.csv"  # screen a payment file (CSV or pain.001) before it goes to the bank: writes nothing, exit 1 when it is not safe
+make finance-statement ARGS="--check nov.sta"      # read a bank statement file (MT940, camt.053, CSV) and say whether it foots: no database, nothing stored (drop --check and add --tenant ecorp to import it)
+make finance-year ARGS=--synthetic                  # the one-year test on a made-up year; on your own: ARGS="--statements *.sta *.xml --invoices inv.csv --vendors v.csv --answers a.csv"
 make finance-batch ARGS="batch.csv --by maya --dry-run"  # the same, for the team: keeps it, tells Slack and the web client, starts the screening run (drop --dry-run)
 make finance-close ARGS=--dry-run                   # what the nightly close would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
@@ -164,6 +166,7 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 | `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
 | `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` · `43-finance-statements-and-periods.sql` · `44-finance-actions-lifecycle.sql` · `45-finance-payment-screen.sql` | The `fin_*` tables, the direction, account, kind and dates added to them, the bank statements and signed-off months, what an action records when it is released or carried out, and the vendor accounts and submitted batches the payment screen uses (re-runnable; `make appdata-migrate` applies them to an existing database) |
 | `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_period.py` · `finance_export.py` · `finance_screen.py` | The seeded month and its score · the loader (`make finance-load`) · a month's sign-off (`make finance-period`) · what the payment run reads (`make finance-export`) · the payment-batch screen and the vendor accounts it compares with (`make finance-screen`) |
+| `app/core/statement_files.py` · `app/domains/finance/statement_import.py` · `scripts/tools/finance_statement.py` · `finance_year.py` · `scenarios/statements/` | The MT940, camt.053 and CSV readers · the check that a file foots before it is stored · `make finance-statement` and `make finance-year` · bank files in real layouts (invented content) |
 | `tests/core/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
 | `docs/FINANCE_CLOSE.md` · `docs/ORIGIN.md` | What is built and what is not · where this repository comes from |
 
@@ -172,7 +175,7 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 - The agent has not been run against a live model on the finance tools; the tests drive them directly. `make prompt-check` and a live run are the check for the prompt and the tool descriptions.
 - Matching is exact-amount and vendor-name based. Not covered: one payment for several invoices with no numbers in the memo (the amount is named as a hint, never settled), an invoice split across payers, conversion between invoice and payment currency, fuzzy matching of memos.
 - Nothing reads the pending-actions table yet, so a hold blocks nothing until a payment run does; there is no tool or job that lifts one. The classifier's choice of `vendor_billing` is scripted in the mail-catalog replay and unmeasured against a model.
-- The ledger is loaded by a script from the seeded month. There is no ERP or bank-feed connector (camt.053, MT940, BAI2, Plaid, a NetSuite or Xero API); a pilot's first step is one of them, read-only.
+- The ledger is loaded by a script from the seeded month. A bank's statement file is read (MT940, camt.053, CSV; pattern 191) and must foot, but there is no live connector (BAI2, Plaid, a bank's API, QuickBooks Online, NetSuite, Xero); a pilot's first step is one of them, read-only, and `make finance-year` on the team's own year is how its accuracy is first counted. The readers have met no real bank's file yet.
 - One tenant's whole ledger is decided on each call. Fine for a month of a mid-size company; a year of a large one would want the decisions stored.
 
 ## 📚 Further reading

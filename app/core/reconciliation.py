@@ -124,7 +124,7 @@ class CleanResult:
         return text + (": " + "; ".join(f"{rid} ({why})" for rid, why in self.rejected) if self.rejected else "")
 
 
-def parse_amount(raw: str, currency: str, fmt: SourceFormat) -> Decimal:
+def parse_amount(raw: str, currency: str, fmt: SourceFormat, *, allow_zero: bool = False) -> Decimal:
     exponent = CURRENCY_EXPONENT.get(currency)
     if exponent is None:
         raise RowError(f"currency {currency!r} is not one this module knows")
@@ -138,7 +138,7 @@ def parse_amount(raw: str, currency: str, fmt: SourceFormat) -> Decimal:
     step = Decimal(1).scaleb(-exponent)
     if value != value.quantize(step):
         raise RowError(f"amount {raw!r} has more decimals than {currency} allows")
-    if value <= 0:
+    if value < 0 or (value == 0 and not allow_zero):  # a balance may be zero; a payment is not
         raise RowError(f"amount {raw!r} is not above zero (the direction column says which way money moved, never the sign)")
     return value.quantize(step)
 
@@ -213,6 +213,17 @@ class VendorDirectory:
         if ranked and ranked[0][1] >= FUZZY_MIN_RATIO and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= FUZZY_MIN_MARGIN):
             return ranked[0][0], "fuzzy"
         return None
+
+    def find_in_text(self, text: str) -> tuple[str, str] | None:
+        """(vendor id, "in text") when exactly one vendor has a name that appears in `text` as whole words, else None. For a bank that gives no payee column and writes it into the
+        description (`ACH CREDIT ACME CORP INV-2026-0114`): used only when the counterparty is blank, and never settles on its own, because the line is then marked for a person."""
+        tokens = normalize_name(text).split()
+        found = {
+            vendor
+            for known, vendor in self._by_name.items()
+            if (alias := known.split()) and any(tokens[i : i + len(alias)] == alias for i in range(len(tokens) - len(alias) + 1))
+        }
+        return (next(iter(found)), "in text") if len(found) == 1 else None
 
 
 def invoice_ref(number: str) -> tuple[int, ...]:
@@ -442,6 +453,8 @@ def _decide(line: BankLine, invoices: list[Invoice], by_key: dict[int, list[Invo
     if line.direction is Direction.IN:
         return _unmatched(line, f"{line.amount} {line.currency} came in from {line.counterparty!r}: money in never settles an invoice, so a refund or a receipt is placed by a person")
     resolved = vendors.resolve(line.counterparty)
+    if resolved is None and not line.counterparty.strip():
+        resolved = vendors.find_in_text(line.memo)  # no payee column: the description may name the vendor
     refs = memo_invoice_refs(line.memo)
     if len(refs) > 1:
         return _decide_several(line, refs, resolved, by_key, ledger)

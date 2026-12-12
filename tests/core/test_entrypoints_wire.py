@@ -30,6 +30,7 @@ EXEMPT = {
     "app/adapters/inbound/channels/slack/bot.py": "a client of the chat API through the front door (specs/020, 030): plain HTTP, it reaches no port and never touches the graph; its Redis state is its own small keys (approvals, links) plus the hint list a worker writes (app/platform/approval_hints.py), and its listener serves only Slack's requests and the link pages",
     "app/adapters/inbound/channels/slack/server.py": "the Slack channel's own listener, run inside app/adapters/inbound/channels/slack/bot.py's process (exempt above for the same reason): it serves Slack's signed requests and the link pages and reaches no port",
     "scripts/tools/litellm_key.py": "mints a gateway key over HTTP; it imports one pure helper (`admin_base_url`) from an adapter module and calls no port",
+    "scripts/tools/finance_year.py": "reads statement files and decides lines in memory (`check_statement_file`, `reconcile`) so a year can be scored on any machine with no database; it calls no port",
     "scripts/tools/export_openapi.py": "writes the OpenAPI documents from the apps' route declarations (`app.openapi()`): building a document runs no handler and so calls no port",
 }
 

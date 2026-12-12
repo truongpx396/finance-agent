@@ -131,6 +131,29 @@ def test_a_name_is_taken_for_a_vendor_only_when_it_is_close_to_one():
     assert VENDORS.resolve("RANDOM TRADING LLC") is None
 
 
+def test_a_vendor_named_in_a_description_is_found_only_when_it_is_the_only_one_named():
+    assert VENDORS.find_in_text("ACH CREDIT ACME CORP INV-2026-0114") == ("acme", "in text")
+    assert VENDORS.find_in_text("WIRE OUT INITECH INC") == ("initech", "in text")
+    assert VENDORS.find_in_text("ACME CORP AND INITECH INC SHARED COSTS") is None  # two vendors: a person says which
+    assert VENDORS.find_in_text("ACMEFOODS DELIVERY") is None  # whole words, not a piece of one
+    assert VENDORS.find_in_text("") is None
+
+
+def test_with_no_payee_column_the_description_names_the_vendor_and_a_person_still_looks():
+    [d] = reconcile([line(1, "100.00", "ACH DEBIT ACME CORP INV-0001", payer="")], [inv(1)], VENDORS)
+    assert (d.outcome, d.invoice_ids, d.needs_review) == (Outcome.MATCHED, ("ERP-1",), True)  # the vendor came from the text, not the table: never a clean match
+
+
+def test_a_payee_that_is_given_but_unknown_is_not_looked_for_in_the_description():
+    [d] = reconcile([line(1, "100.00", "ACME CORP INV-0001", payer="RANDOM TRADING LLC")], [inv(1)], VENDORS)
+    assert d.outcome is Outcome.UNMATCHED
+
+
+def test_a_description_that_names_one_vendor_and_an_invoice_of_another_is_not_a_match():
+    [d] = reconcile([line(1, "100.00", "ACH DEBIT INITECH INC INV-0001", payer="")], [inv(1)], VENDORS)
+    assert d.outcome is Outcome.UNMATCHED and "belongs to acme" in d.reason
+
+
 def test_one_name_under_two_vendors_is_refused_at_load():
     with pytest.raises(ValueError, match="both"):
         VendorDirectory({"a": ["Acme Corp"], "b": ["ACME CORPORATION"]})
