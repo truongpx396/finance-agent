@@ -40,7 +40,7 @@ FROM python:3.13-slim@sha256:57b29a7c050c4e679e4bea572e14b3965cf4b5839de2da49d55
 # is pinned the same way. Not the newest release: one is taken once it is two weeks old, and Dependabot's cooldown does not enforce
 # that for a Docker tag (.github/dependabot.yml says how to check). It is copied into the builder stage only. As its own named stage so that
 # Dependabot, which reads `FROM` lines, can see and bump it.
-FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+FROM ghcr.io/astral-sh/uv:0.13.14@sha256:c27ad011934a5ce853963fef628d402706dac38f6621bf9ccdae416e8fb225e8 AS uv
 
 # ---- builder: dependencies only, never shipped ------------------------------------------------------------------------------
 FROM base AS builder
