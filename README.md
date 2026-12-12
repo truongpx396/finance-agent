@@ -22,6 +22,24 @@ Deterministic code computes every figure, a model explains the exceptions, and a
 
 * * *
 
+## ▶️ Run the demo
+
+The meeting brief is [docs/BRIEF.md](docs/BRIEF.md), and the 60-minute script is [docs/DEMO.md](docs/DEMO.md).
+
+```bash
+# 1. The data and its problems. Needs only Python 3.13 and no services.
+pip install -r requirements.txt
+python -m scripts.tools.finance_sample      # unreadable rows, an invoice entered twice, 94 lines decided, 10 for a person
+
+# 2. Ask the agent. Needs Docker and a model (see Quickstart below).
+cp .env.example .env && make up
+make finance-load TENANT=ecorp
+AGENT_WORKER_DOMAINS=finance make agent-worker   # keep running, then in a second terminal:
+make web-build && make serve                     # http://localhost:8000, pick the finance agent
+```
+
+Ask: *Did we pay anyone twice between 2026-11-01 and 2026-11-30?* · *How is the reconciliation looking?* · *Hold the second copy of the invoice entered twice.*
+
 ## 🎯 What it is for
 
 At month end a finance team matches every line of the bank statement to an invoice in the ERP. Most lines clear on an exact rule; the rest (a payer who wrote `42` for `INV-0042`,
@@ -42,8 +60,8 @@ question ──► model picks a typed, read-only tool ──► tool reads the 
 
 | | |
 |---|---|
-| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`post_match`, `hold_payment`) in a pending-actions table, the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
-| **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or bank-feed connector |
+| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), three approved writes that only record (`post_match`, `hold_payment`, `release_hold`) in a pending-actions table, and the open holds and recorded matches as CSV files, the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
+| **Not built yet** | Anything that calls the two files (a payment run that ignores the holds file still pays a held invoice) · one payment matched to several invoices · a real model's behaviour beyond a first decision · an ERP or bank-feed connector |
 | **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or bank-feed integration (the ledger is loaded by a script) |
 
 The reasoning, the planted problems and the open gaps are in [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md).
