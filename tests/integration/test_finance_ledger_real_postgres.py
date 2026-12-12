@@ -357,10 +357,11 @@ async def test_a_released_hold_leaves_the_open_list_keeps_who_and_why_and_gives_
     assert row == ("released", "approver", "the vendor confirmed by phone", f"hold_payment:ERP-1:-#released-{first}", "mail:VB-1")
 
 
-async def test_a_release_touches_only_its_own_tenants_open_holds_and_never_a_match(ledger):
+async def test_a_release_touches_only_its_own_tenants_open_holds_and_never_a_row_of_the_retired_kind(ledger):
     mine, other = _tenant(), _tenant()
     await _hold(ledger, mine, "ERP-1")
     await _hold(ledger, other, "ERP-1")
+    # the kind was retired; a row of it may still be on an old volume
     match, _ = await ledger.record_action(mine, "agent", "post_match", "ERP-1", "B-1", "matched", Decimal("100.00"), "USD", "post_match:ERP-1:B-1", f"call-{uuid.uuid4().hex}")
 
     assert len(await ledger.release_holds(mine, "ERP-1", "approver", "ok")) == 1
@@ -380,21 +381,6 @@ async def test_the_daily_count_is_per_person_and_a_released_hold_still_counts(le
     assert await ledger.holds_proposed_since(tenant, "agent", day_ago) == 2
     assert await ledger.holds_proposed_since(tenant, "someone-else", day_ago) == 1
     assert await ledger.holds_proposed_since(tenant, "agent", datetime.now(UTC) + timedelta(minutes=1)) == 0
-
-
-async def test_completing_marks_open_matches_done_once_and_never_a_hold_or_another_tenants_row(ledger, appdata_url):
-    mine, other = _tenant(), _tenant()
-    match, _ = await ledger.record_action(mine, "agent", "post_match", "ERP-1", "B-1", "matched", Decimal("100.00"), "USD", "post_match:ERP-1:B-1", f"call-{uuid.uuid4().hex}")
-    hold, _ = await _hold(ledger, mine, "ERP-2")
-    theirs, _ = await ledger.record_action(other, "agent", "post_match", "ERP-1", "B-1", "matched", Decimal("100.00"), "USD", "post_match:ERP-1:B-1", f"call-{uuid.uuid4().hex}")
-
-    assert await ledger.complete_actions(mine, [match, hold, theirs], "maya", "QBO-7") == [match]
-    assert await ledger.complete_actions(mine, [match], "maya", "QBO-8") == [], "a second ref does not overwrite the first"
-
-    assert [a.id for a in await ledger.open_actions(mine)] == [hold] and [a.id for a in await ledger.open_actions(other)] == [theirs]
-    async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
-        row = await (await conn.execute("SELECT status, completed_by, completed_ref, completed_at IS NOT NULL FROM fin_pending_actions WHERE id = %s", [match])).fetchone()
-    assert row == ("done", "maya", "QBO-7", True)
 
 
 async def test_the_span_of_a_tenants_lines_is_its_first_and_last_day_and_empty_is_none(ledger):

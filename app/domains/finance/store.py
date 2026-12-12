@@ -315,14 +315,3 @@ async def holds_proposed_since(tenant: str, principal: str, since: datetime) -> 
         cur = await conn.execute(sql, [tenant, principal, since])
         row = await cur.fetchone()
     return int(row[0]) if row else 0
-
-
-async def complete_actions(tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
-    """Posted matches the ERP took, marked `done` with its reference. Only an open `post_match` of this tenant changes; marking twice changes nothing the second time."""
-    sql = (
-        "UPDATE fin_pending_actions SET status = 'done', completed_by = %s, completed_at = now(), completed_ref = %s "
-        "WHERE tenant = %s AND kind = 'post_match' AND status = 'open' AND id = ANY(%s) RETURNING id"
-    )
-    async with get_connection() as conn:
-        cur = await conn.execute(sql, [completed_by, ref, tenant, list(ids)])
-        return sorted(int(row[0]) for row in await cur.fetchall())

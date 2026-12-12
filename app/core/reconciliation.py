@@ -14,28 +14,22 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 
 # Decimal places a currency's amounts carry (ISO 4217 minor units, checked against SIX's list of 2026-09-17). A VND or JPY amount with a fraction is a bad row, not a
 # rounding to do. A currency is here only if the ledger can hold it: `fin_*.amount` is NUMERIC(20, 2), so the 3-decimal ones (BHD, IQD, JOD, KWD, LYD, OMR, TND) are left out
-# rather than silently rounded; a row in any currency not listed is excluded and reported. Adding one is a line here and a line in FEE_TOLERANCE_CAP (a test holds them equal).
+# rather than silently rounded; a row in any currency not listed is excluded and reported.
 CURRENCY_EXPONENT: Mapping[str, int] = {
     "USD": 2, "EUR": 2, "GBP": 2, "CHF": 2, "CAD": 2, "AUD": 2, "NZD": 2, "SGD": 2, "HKD": 2, "CNY": 2, "INR": 2, "SEK": 2, "NOK": 2,
     "DKK": 2, "PLN": 2, "CZK": 2, "MXN": 2, "BRL": 2, "ZAR": 2, "AED": 2, "THB": 2, "MYR": 2, "PHP": 2, "JPY": 0, "KRW": 0, "VND": 0,
 }  # fmt: skip
 
-# A payment short of its invoice by at most this share (and at most the cap below) is read as a bank fee or an FX rounding netted off, not a partial payment.
-# Bigger shortfalls are partial payments. Both are flagged for a person; the numbers are policy, not mathematics.
-FEE_TOLERANCE_PCT = Decimal("0.015")
-# The cap is about 50 USD in each currency at rounded rates: a deployment sets its own.
-FEE_TOLERANCE_CAP: Mapping[str, Decimal] = {
-    code: Decimal(cap)
-    for code, cap in {
-        "USD": 50, "EUR": 45, "GBP": 40, "CHF": 45, "CAD": 70, "AUD": 75, "NZD": 85, "SGD": 70, "HKD": 400, "CNY": 350, "INR": 4_300, "SEK": 500, "NOK": 500,
-        "DKK": 330, "PLN": 200, "CZK": 1_100, "MXN": 900, "BRL": 300, "ZAR": 900, "AED": 185, "THB": 1_700, "MYR": 230, "PHP": 2_900, "JPY": 7_500, "KRW": 70_000, "VND": 1_200_000,
-    }.items()
-}  # fmt: skip
+# A payment of the same amount to the same vendor this soon after one settled an invoice, with no open invoice left to take it and no invoice number in its memo, is
+# reported as a possible second payment of that invoice. Policy, not mathematics: a person looks at every one.
+SECOND_PAYMENT_WINDOW_DAYS = 14
+# A shortfall that equals one of these shares of the invoice is said to look like an early-payment discount. A hint for a person, never a settlement: the terms are not in the ledger.
+DISCOUNT_HINT_PCTS = (1, 2, 3, 5)
 
 # A counterparty that is not in the alias table is taken for a vendor only when it is close to exactly one of them.
 FUZZY_MIN_RATIO = 0.88
@@ -62,7 +56,6 @@ class InvoiceKind(StrEnum):
 class Outcome(StrEnum):
     MATCHED = "matched"
     PARTIAL = "partial"
-    FEE_NETTED = "fee_netted"
     DUPLICATE = "duplicate"
     UNMATCHED = "unmatched"
 
@@ -113,7 +106,7 @@ class Decision:
     invoice_ids: tuple[str, ...]
     reason: str  # the evidence, in a sentence a controller can check against the two source rows
     needs_review: bool  # True for everything but a match whose vendor name was in the table
-    residual: Decimal | None = None  # what is still owed (partial) or was netted off (fee), in the invoice's currency
+    residual: Decimal | None = None  # what is still owed on a part-payment, in the invoice's currency
 
 
 @dataclass(frozen=True)
@@ -219,34 +212,72 @@ class VendorDirectory:
         return None
 
 
-_INVOICE_REF = re.compile(r"\binv(?:oice)?[\s\-#.:_]*0*(\d+)\b|#\s*0*(\d+)\b", re.IGNORECASE)
-_BARE_NUMBER = re.compile(r"^\s*0*(\d{1,6})\s*$")
+def invoice_ref(number: str) -> tuple[int, ...]:
+    """Every run of digits in an invoice number, in order, as integers: `INV-2026-0114` is (2026, 114), `INV-0114`, `0114` and `114` are all (114,). Empty when there is no usable
+    number (no digit, or a last run of zero). The year in a number is part of it: reading only the first run made two invoices of one year the same invoice."""
+    runs = tuple(int(r) for r in re.findall(r"\d+", number))
+    return runs if runs and runs[-1] > 0 else ()
 
 
 def invoice_key(number: str) -> int | None:
-    """`INV-0042`, `0042` and `42` are one invoice. None when there is no number in the text."""
-    found = re.search(r"\d+", number)
-    return int(found.group()) if found and int(found.group()) > 0 else None
+    """The serial of an invoice number: its last run of digits (`INV-2026-0114` is 114). The index a lookup starts from; `invoice_ref` decides whether two numbers are the same one."""
+    ref = invoice_ref(number)
+    return ref[-1] if ref else None
+
+
+def ref_text(ref: tuple[int, ...]) -> str:
+    return "-".join(str(n) for n in ref)
+
+
+def _names(memo_ref: tuple[int, ...], number_ref: tuple[int, ...]) -> bool:
+    """A memo names an invoice when it gives its whole number, or its number without the leading parts (a payer who writes `114` for `INV-2026-0114`). Never the other way round:
+    a memo with more parts than the invoice has (`2026-11-03` against invoice 3) names a different thing."""
+    return len(memo_ref) <= len(number_ref) and number_ref[len(number_ref) - len(memo_ref) :] == memo_ref
+
+
+# `INV-2026-0114`, `invoice #42`, `#42`; a bare number is the whole memo. A chain of parts joined by `-` or `/` is one number.
+_NUMBER = r"\d+(?:[-/]\d+)*"
+_INVOICE_REF = re.compile(rf"\binv(?:oice)?s?[\s\-#.:_]*({_NUMBER})\b|#\s*({_NUMBER})\b", re.IGNORECASE)
+_BARE_NUMBER = re.compile(rf"^\s*({_NUMBER})\s*$")
+# `INV 114 AND 115`, `invoices 114, 115`, `INV 114 & INV 115`: more numbers after the first, joined by a comma, `&`, `+` or `and`.
+_MORE_NUMBERS = re.compile(rf"\s*(?:,|&|\+|\band\b)\s*(?:inv(?:oice)?[\s\-#.:_]*|#\s*)?({_NUMBER})\b", re.IGNORECASE)
+
+
+def memo_invoice_refs(memo: str) -> list[tuple[int, ...]]:
+    """The invoice numbers a bank memo names, once each, in order. `INV 00` (a memo the bank cut short) names none."""
+    bare = _BARE_NUMBER.match(memo)
+    texts = [bare.group(1)] if bare else []
+    if not bare:
+        for m in _INVOICE_REF.finditer(memo):
+            texts.append(m.group(1) or m.group(2))
+            more = _MORE_NUMBERS.match(memo, m.end())
+            while more:
+                texts.append(more.group(1))
+                more = _MORE_NUMBERS.match(memo, more.end())
+    refs: list[tuple[int, ...]] = []
+    for text in texts:
+        ref = invoice_ref(text)
+        if ref and ref not in refs:
+            refs.append(ref)
+    return refs
 
 
 def memo_invoice_keys(memo: str) -> list[int]:
-    """The invoice numbers a bank memo names, once each. `INV 00` (a memo the bank cut short) names none."""
+    """The serials a memo names, once each (`memo_invoice_refs` keeps the whole numbers)."""
     keys: list[int] = []
-    bare = _BARE_NUMBER.match(memo)
-    candidates = [bare.group(1)] if bare else [m.group(1) or m.group(2) for m in _INVOICE_REF.finditer(memo)]
-    for text in candidates:
-        number = int(text)
-        if number > 0 and number not in keys:
-            keys.append(number)
+    for ref in memo_invoice_refs(memo):
+        if ref[-1] not in keys:
+            keys.append(ref[-1])
     return keys
 
 
 def find_duplicate_invoices(invoices: Iterable[Invoice]) -> list[tuple[Invoice, ...]]:
-    """Invoices of one vendor with the same number, currency and amount, written however: the same bill entered twice (once from the PDF, once from the statement)."""
-    groups: dict[tuple[str, int | None, InvoiceKind, str, Decimal], list[Invoice]] = defaultdict(list)
+    """Invoices of one vendor with the same number, currency and amount, written however: the same bill entered twice (once from the PDF, once from the statement). `INV-2026-0114`
+    and `INV-2026-0115` are two bills; `INV-0114` and `114` are one."""
+    groups: dict[tuple[str, tuple[int, ...], InvoiceKind, str, Decimal], list[Invoice]] = defaultdict(list)
     for inv in invoices:
-        groups[(inv.vendor, invoice_key(inv.number), inv.kind, inv.currency, inv.amount)].append(inv)  # a credit note for a bill's amount is not that bill entered twice
-    return [tuple(g) for key, g in sorted(groups.items(), key=lambda kv: kv[1][0].id) if len(g) > 1 and key[1] is not None]
+        groups[(inv.vendor, invoice_ref(inv.number), inv.kind, inv.currency, inv.amount)].append(inv)  # a credit note for a bill's amount is not that bill entered twice
+    return [tuple(g) for key, g in sorted(groups.items(), key=lambda kv: kv[1][0].id) if len(g) > 1 and key[1]]
 
 
 @dataclass
@@ -255,48 +286,84 @@ class _Ledger:
 
     paid: dict[str, Decimal] = field(default_factory=dict)
     settled_by: dict[str, str] = field(default_factory=dict)  # invoice id -> the line that settled it
+    settled_on: dict[str, date] = field(default_factory=dict)  # invoice id -> the day that line posted
+    credits: dict[tuple[str, str], list[Invoice]] = field(default_factory=dict)  # (vendor, currency) -> the vendor's credit notes
 
     def remaining(self, inv: Invoice) -> Decimal:
         return inv.amount - self.paid.get(inv.id, Decimal(0))
 
+    def settle(self, inv: Invoice, line: BankLine) -> None:
+        self.settled_by[inv.id] = line.id
+        self.settled_on[inv.id] = line.posted
+        self.paid[inv.id] = inv.amount
 
-def reconcile(
-    lines: Iterable[BankLine], invoices: Iterable[Invoice], vendors: VendorDirectory, *, fee_pct: Decimal = FEE_TOLERANCE_PCT
-) -> list[Decision]:
+
+def reconcile(lines: Iterable[BankLine], invoices: Iterable[Invoice], vendors: VendorDirectory) -> list[Decision]:
     """One decision per line, in posting order. Never raises on a line it cannot place: that is an `UNMATCHED` with the reason."""
-    all_invoices = [inv for inv in invoices if inv.kind is InvoiceKind.INVOICE]  # a credit note is never paid, so no payment is matched to one
+    everything = list(invoices)
+    all_invoices = [inv for inv in everything if inv.kind is InvoiceKind.INVOICE]  # a credit note is never paid, so no payment is matched to one
     by_key: dict[int, list[Invoice]] = defaultdict(list)
     for inv in all_invoices:
         key = invoice_key(inv.number)
         if key is not None:
             by_key[key].append(inv)
     ledger = _Ledger()
-    return [_decide(line, all_invoices, by_key, vendors, ledger, fee_pct) for line in sorted(lines, key=lambda ln: (ln.posted, ln.id))]
+    for note in everything:
+        if note.kind is InvoiceKind.CREDIT_NOTE:
+            ledger.credits.setdefault((note.vendor, note.currency), []).append(note)
+    return [_decide(line, all_invoices, by_key, vendors, ledger) for line in sorted(lines, key=lambda ln: (ln.posted, ln.id))]
 
 
 def _unmatched(line: BankLine, reason: str) -> Decision:
     return Decision(line.id, Outcome.UNMATCHED, (), reason, needs_review=True)
 
 
-def _decide(
-    line: BankLine, invoices: list[Invoice], by_key: dict[int, list[Invoice]], vendors: VendorDirectory, ledger: _Ledger, fee_pct: Decimal
-) -> Decision:
+def _second_payment(line: BankLine, vendor: str, invoices: list[Invoice], ledger: _Ledger) -> Decision | None:
+    """A payment with no invoice number and no open invoice of its amount, soon after the same vendor's invoice of that amount was settled: very likely that invoice paid again.
+    The most recently settled one is named."""
+    twins = [
+        i
+        for i in invoices
+        if i.vendor == vendor
+        and i.currency == line.currency
+        and i.amount == line.amount
+        and i.id in ledger.settled_by
+        and 0 <= (line.posted - ledger.settled_on[i.id]).days <= SECOND_PAYMENT_WINDOW_DAYS
+    ]
+    if not twins:
+        return None
+    twin = max(twins, key=lambda i: (ledger.settled_on[i.id], i.id))
+    days = (line.posted - ledger.settled_on[twin.id]).days
+    return Decision(
+        line.id, Outcome.DUPLICATE, (twin.id,),
+        f"no invoice number in the memo and {vendor} has no open invoice of {line.amount} {line.currency}, but {twin.number} of that amount was settled by "
+        f"{ledger.settled_by[twin.id]} {days} day(s) earlier: possibly a second payment of it",
+        needs_review=True,
+    )  # fmt: skip
+
+
+def _decide(line: BankLine, invoices: list[Invoice], by_key: dict[int, list[Invoice]], vendors: VendorDirectory, ledger: _Ledger) -> Decision:
     if line.direction is Direction.IN:
         return _unmatched(line, f"{line.amount} {line.currency} came in from {line.counterparty!r}: money in never settles an invoice, so a refund or a receipt is placed by a person")
     resolved = vendors.resolve(line.counterparty)
-    keys = memo_invoice_keys(line.memo)
-    if len(keys) > 1:
-        return _unmatched(line, f"the memo names {len(keys)} invoices ({', '.join(str(k) for k in keys)}): a payment covering several is split by a person")
-    if keys:
-        same_number = [i for i in by_key.get(keys[0], []) if i.currency == line.currency]
+    refs = memo_invoice_refs(line.memo)
+    if len(refs) > 1:
+        return _unmatched(line, f"the memo names {len(refs)} invoices ({', '.join(ref_text(r) for r in refs)}): a payment covering several is split by a person")
+    if refs:
+        ref = refs[0]
+        same_number = [i for i in by_key.get(ref[-1], []) if i.currency == line.currency and _names(ref, invoice_ref(i.number))]
         if resolved is None:
-            return _unmatched(line, f"the memo names invoice {keys[0]} but {line.counterparty!r} is not a known vendor")
+            return _unmatched(line, f"the memo names invoice {ref_text(ref)} but {line.counterparty!r} is not a known vendor")
         found = [i for i in same_number if i.vendor == resolved[0]]
         if not found:
             owners = sorted({i.vendor for i in same_number})
             detail = f"it belongs to {', '.join(owners)}" if owners else "there is no such invoice in this currency"
-            return _unmatched(line, f"the memo names invoice {keys[0]} but the payer is {resolved[0]} and {detail}")
-        inv, rule = found[0], f"invoice number {keys[0]} in the memo"
+            return _unmatched(line, f"the memo names invoice {ref_text(ref)} but the payer is {resolved[0]} and {detail}")
+        exact = [i for i in found if invoice_ref(i.number) == ref]
+        found = exact or found  # a memo that gives the whole number settles the question; a shortened one may fit several
+        if len({invoice_ref(i.number) for i in found}) > 1:  # the same bill entered twice is one reference; two different numbers are a choice only a person makes
+            return _unmatched(line, f"the memo names {ref_text(ref)}, which fits more than one of {resolved[0]}'s invoices ({', '.join(sorted({i.number for i in found}))}): a person picks")
+        inv, rule = found[0], f"invoice number {ref_text(ref)} in the memo"
     else:
         if resolved is None:
             return _unmatched(line, f"no invoice number in the memo and {line.counterparty!r} is not a known vendor")
@@ -305,14 +372,29 @@ def _decide(
             for i in invoices
             if i.vendor == resolved[0] and i.currency == line.currency and i.id not in ledger.settled_by and ledger.remaining(i) == line.amount
         ]
+        if not open_same_amount and (again := _second_payment(line, resolved[0], invoices, ledger)) is not None:
+            return again
         if len(open_same_amount) != 1:
             why = "no open invoice of that amount" if not open_same_amount else f"{len(open_same_amount)} open invoices of that amount"
             return _unmatched(line, f"no invoice number in the memo, and {resolved[0]} has {why}")
         inv, rule = open_same_amount[0], "vendor and exact amount (the memo names no invoice)"
-    return _settle(line, inv, rule, ledger, fee_pct, vendor_in_table=resolved[1] == "alias")
+    return _settle(line, inv, rule, ledger, vendor_in_table=resolved[1] == "alias")
 
 
-def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, fee_pct: Decimal, *, vendor_in_table: bool) -> Decision:
+def _shortfall_hint(inv: Invoice, shortfall: Decimal, ledger: _Ledger) -> str:
+    """What a part-payment's shortfall looks like, for the person who decides. Never settles anything: the ledger holds neither the vendor's terms nor which credit was agreed."""
+    exponent = Decimal(1).scaleb(-CURRENCY_EXPONENT.get(inv.currency, 2))
+    notes = [n for n in ledger.credits.get((inv.vendor, inv.currency), []) if n.amount == shortfall]
+    if len(notes) == 1:
+        return f"; the shortfall equals credit note {notes[0].number} ({notes[0].id}) from the same vendor: a person applies the credit"
+    if ledger.paid.get(inv.id, Decimal(0)) == 0:
+        for pct in DISCOUNT_HINT_PCTS:
+            if (inv.amount * pct / 100).quantize(exponent, rounding=ROUND_HALF_UP) == shortfall:
+                return f"; the shortfall is {pct}% of the invoice, the size of an early-payment discount: a person checks the vendor's terms"
+    return ""
+
+
+def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, *, vendor_in_table: bool) -> Decision:
     if inv.id in ledger.settled_by:
         return Decision(
             line.id, Outcome.DUPLICATE, (inv.id,),
@@ -327,22 +409,16 @@ def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, fee_pct: D
         return _unmatched(line, f"{rule}, but {line.amount} is more than the {remaining} still open on {inv.number}")
     shortfall = remaining - line.amount
     if shortfall == 0:
-        ledger.settled_by[inv.id] = line.id
-        ledger.paid[inv.id] = inv.amount
         earlier = inv.amount - remaining
+        ledger.settle(inv, line)
         suffix = f" (completes it: {earlier} was paid before)" if earlier else ""
         return Decision(line.id, Outcome.MATCHED, (inv.id,), f"{rule}; amount equals the open {remaining} {inv.currency}{suffix}", needs_review=not vendor_in_table or early)
-    if shortfall <= min(remaining * fee_pct, FEE_TOLERANCE_CAP.get(inv.currency, Decimal(0))):  # no cap listed: no fee tolerance, so a partial a person looks at
-        ledger.settled_by[inv.id] = line.id
-        ledger.paid[inv.id] = inv.amount
-        return Decision(
-            line.id, Outcome.FEE_NETTED, (inv.id,),
-            f"{rule}; {shortfall} {inv.currency} short of {remaining}, within the fee and rounding tolerance",
-            needs_review=True, residual=shortfall,
-        )  # fmt: skip
+    # Any shortfall is a part-payment. A payment out is debited by exactly what was sent, so a short one is not a bank fee (a fee is its own line, or comes off what the vendor
+    # receives): it is a discount, a credit applied, a short-pay or a mistake, and only a person knows which. Closing it as "fee netted" left the vendor chasing the difference.
+    hint = _shortfall_hint(inv, shortfall, ledger)
     ledger.paid[inv.id] = ledger.paid.get(inv.id, Decimal(0)) + line.amount
     return Decision(
         line.id, Outcome.PARTIAL, (inv.id,),
-        f"{rule}; {line.amount} of the open {remaining} {inv.currency}, {shortfall} still owed",
+        f"{rule}; {line.amount} of the open {remaining} {inv.currency}, {shortfall} still owed{hint}",
         needs_review=True, residual=shortfall,
     )  # fmt: skip

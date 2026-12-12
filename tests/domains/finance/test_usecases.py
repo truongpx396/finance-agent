@@ -16,10 +16,10 @@ from tests.fakes.ledger import InMemoryLedgerStore
 
 
 async def test_a_period_is_decided_with_the_lines_before_it(ledger):
-    # Invoice 105 was paid on 21 and again on 23 November. A period that starts on the 23rd still sees the second payment as a duplicate.
+    # Invoice 105 was paid on 21 and again on 23 November, invoice 117 on 20 and again on 23. A period that starts on the 23rd still sees both second payments as duplicates.
     result = await reconcile_period("ecorp", date(2026, 11, 23), date(2026, 11, 23))
 
-    assert [d.outcome for d in result.decisions].count(Outcome.DUPLICATE) == 1
+    assert [d.outcome for d in result.decisions].count(Outcome.DUPLICATE) == 2
     assert all(result.lines[d.line_id].posted == date(2026, 11, 23) for d in result.decisions)
 
 
@@ -40,8 +40,8 @@ async def test_amounts_are_added_per_currency_by_code(ledger):
     result = await reconcile_period("ecorp", date(2026, 11, 1), date(2026, 11, 30))
 
     unplaced = result.in_period(Outcome.UNMATCHED) + result.in_period(Outcome.DUPLICATE)
-    # worked by hand from the planted lines: 750.00 + 310.15 + 990.00 + 640.00 USD; 3,210.00 SGD (the duplicate); 17,500,000 VND (the batch payment)
-    assert amount_by_currency(result, unplaced) == {"SGD": Decimal("3210.00"), "USD": Decimal("2690.15"), "VND": Decimal(17_500_000)}
+    # worked by hand from the planted lines: 750.00 + 310.15 + 990.00 + 640.00 + 2,650.00 (the second payment of 117) = 5,340.15 USD; 3,210.00 EUR (the second payment of 105); 17,500,000 JPY (the batch payment)
+    assert amount_by_currency(result, unplaced) == {"EUR": Decimal("3210.00"), "JPY": Decimal(17_500_000), "USD": Decimal("5340.15")}
 
 
 async def test_balances_follow_the_decisions(ledger):
@@ -49,7 +49,7 @@ async def test_balances_follow_the_decisions(ledger):
     balances = invoice_balances(result)
 
     assert balances["ERP-104"] == ("settled", Decimal(0))  # 3,000 then 2,000 of 5,000
-    assert balances["ERP-102"] == ("settled", Decimal(0))  # a fee netted off still closes it
+    assert balances["ERP-102"] == ("partial", Decimal("40.00"))  # paid 2% short: a discount hint, never a settlement
     ninth = next(i for i in result.invoices if i.id == "ERP-9")
     assert balances["ERP-9"] == ("open", ninth.amount)  # nobody paid every ninth invoice
 

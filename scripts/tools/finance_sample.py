@@ -11,11 +11,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from app.core.reconciliation import (
+    CURRENCY_EXPONENT,
     SOURCE_FORMATS,
     BankLine,
     CleanResult,
     Decision,
     Invoice,
+    InvoiceKind,
     Outcome,
     VendorDirectory,
     clean_bank_rows,
@@ -26,12 +28,12 @@ from app.core.reconciliation import (
 SEED = 2026
 # vendor id -> (names it appears under, canonical first; currency)
 VENDORS: Mapping[str, tuple[tuple[str, ...], str]] = {
-    "acme": (("Acme Corp", "ACME CORPORATION LTD", "ACME CORP SG"), "USD"),
-    "globex": (("Globex Pte Ltd", "GLOBEX SINGAPORE"), "SGD"),
+    "acme": (("Acme Corp", "ACME CORPORATION LTD", "ACME CORP US"), "USD"),
+    "globex": (("Globex GmbH", "GLOBEX GERMANY"), "EUR"),
     "initech": (("Initech Inc",), "USD"),
     "umbrella": (("Umbrella Logistics",), "USD"),
-    "vandelay": (("Vandelay Industries", "VANDELAY IND"), "SGD"),
-    "stark": (("Stark Components", "STARK COMP VN"), "VND"),
+    "vandelay": (("Vandelay Industries", "VANDELAY IND"), "EUR"),
+    "stark": (("Stark Components", "STARK COMP JP"), "JPY"),
 }
 Truth = dict[str, tuple[Outcome, tuple[str, ...]]]
 
@@ -43,8 +45,8 @@ class Sample:
         self.truth: Truth = {}
         self._n = 0
 
-    def invoice(self, n: int, vendor: str, amount: str, number: str | None = None) -> Invoice:
-        inv = Invoice(f"ERP-{n}", vendor, number or f"INV-{n:04d}", Decimal(amount), VENDORS[vendor][1])
+    def invoice(self, n: int, vendor: str, amount: str, number: str | None = None, kind: InvoiceKind = InvoiceKind.INVOICE) -> Invoice:
+        inv = Invoice(f"ERP-{n}", vendor, number or f"INV-{n:04d}", Decimal(amount), VENDORS[vendor][1], kind)
         self.invoices.append(inv)
         return inv
 
@@ -56,7 +58,7 @@ class Sample:
         line_id = f"{bank[-1].upper()}{self._n:04d}"
         currency = currency or (inv.currency if inv else "USD")
         value = Decimal(amount)
-        text = f"{value:,.{0 if currency == 'VND' else 2}f}"
+        text = f"{value:,.{CURRENCY_EXPONENT[currency]}f}"
         if bank == "bank_b":
             text, shown = text.translate(str.maketrans(",.", ".,")), day.strftime(SOURCE_FORMATS[bank].date)
         else:
@@ -73,8 +75,8 @@ def build() -> Sample:
     for n in range(1, 91):  # the bulk: clean enough for exact rules, written differently by every payer
         vendor = vendor_ids[n % len(vendor_ids)]
         names, currency = VENDORS[vendor]
-        base = 25_000 * n + rng.randrange(1, 900) * 1000 if currency == "VND" else 100 * n + rng.randrange(0, 99) / 100 + n * 3
-        amount = f"{base:.0f}" if currency == "VND" else f"{base:.2f}"
+        base = 25_000 * n + rng.randrange(1, 900) * 1000 if currency == "JPY" else 100 * n + rng.randrange(0, 99) / 100 + n * 3
+        amount = f"{base:.0f}" if currency == "JPY" else f"{base:.2f}"
         assert (vendor, amount) not in taken
         taken.add((vendor, amount))
         inv = s.invoice(n, vendor, amount)
@@ -87,19 +89,27 @@ def build() -> Sample:
     d = date(2026, 11, 20)
     i = s.invoice(101, "acme", "1873.40")  # the bank cut the memo short: the vendor and the amount are all there is
     s.pay("bank_a", d, "1873.40", i, "PMT ACME INV 00", "ACME CORP", Outcome.MATCHED, i)
-    i = s.invoice(102, "initech", "2000.00")  # paid net of a bank fee
-    s.pay("bank_a", d, "1997.50", i, "INV-0102", "INITECH INC", Outcome.FEE_NETTED, i)
-    i = s.invoice(103, "globex", "4500.00")  # an FX conversion that lost three cents
-    s.pay("bank_b", d, "4499.97", i, "INV-0103", "GLOBEX SINGAPORE", Outcome.FEE_NETTED, i)
+    i = s.invoice(102, "initech", "2000.00")  # paid 2% short, the size of an early-payment discount: the invoice stays open and the reason says so
+    s.pay("bank_a", d, "1960.00", i, "INV-0102", "INITECH INC", Outcome.PARTIAL, i)
+    s.invoice(116, "globex", "120.00", number="CN-0116", kind=InvoiceKind.CREDIT_NOTE)  # a credit note the payer took off the next payment
+    i = s.invoice(103, "globex", "4500.00")
+    s.pay("bank_b", d, "4380.00", i, "INV-0103", "GLOBEX GERMANY", Outcome.PARTIAL, i)
     i = s.invoice(104, "umbrella", "5000.00")  # paid in two parts
     s.pay("bank_a", d, "3000.00", i, "INV-0104", "UMBRELLA LOGISTICS", Outcome.PARTIAL, i)
     s.pay("bank_a", d + timedelta(days=5), "2000.00", i, "INV 104", "UMBRELLA LOGISTICS", Outcome.MATCHED, i)
     i = s.invoice(105, "vandelay", "3210.00")  # paid twice, the second time with only the number
     s.pay("bank_b", d + timedelta(days=1), "3210.00", i, "INV-0105", "VANDELAY IND", Outcome.MATCHED, i)
     s.pay("bank_b", d + timedelta(days=3), "3210.00", i, "105", "VANDELAY IND", Outcome.DUPLICATE, i)
+    i = s.invoice(117, "umbrella", "2650.00")  # paid, then paid again by a payer who wrote no invoice number the second time
+    s.pay("bank_a", d, "2650.00", i, "INV-0117", "UMBRELLA LOGISTICS", Outcome.MATCHED, i)
+    s.pay("bank_a", d + timedelta(days=3), "2650.00", i, "PMT UMBRELLA", "UMBRELLA LOGISTICS", Outcome.DUPLICATE, i)
+    first = s.invoice(201, "acme", "1500.00", number="INV-2026-0114")  # two invoices of one year and one amount: the year is not the number
+    second = s.invoice(202, "acme", "1500.00", number="INV-2026-0115")
+    s.pay("bank_a", d + timedelta(days=2), "1500.00", first, "INV-2026-0114", "ACME CORP", Outcome.MATCHED, first)
+    s.pay("bank_b", d + timedelta(days=4), "1500.00", second, "PMT ACME INV 2026-0115", "ACME CORP", Outcome.MATCHED, second)
     s.invoice(106, "stark", "8400000")  # one transfer for two invoices
     s.invoice(107, "stark", "9100000")
-    s.pay("bank_b", d, "17500000", None, "INV-0106 INV-0107", "STARK COMP VN", Outcome.UNMATCHED, currency="VND")
+    s.pay("bank_b", d, "17500000", None, "INV-0106 INV-0107", "STARK COMP JP", Outcome.UNMATCHED, currency="JPY")
     s.invoice(108, "initech", "750.00")  # two open invoices of one amount, and a memo with no number
     s.invoice(109, "initech", "750.00")
     s.pay("bank_a", d, "750.00", None, "PMT INITECH", "INITECH INC", Outcome.UNMATCHED)
@@ -107,15 +117,15 @@ def build() -> Sample:
     i = s.invoice(110, "acme", "900.00")  # overpaid
     s.pay("bank_a", d, "990.00", i, "INV-0110", "ACME CORP", Outcome.UNMATCHED)
     i = s.invoice(111, "globex", "2345.60")  # the payer's name is misspelt: matched, but a person should look
-    s.pay("bank_b", d, "2345.60", i, "INV-0111", "GLOBEX SNGAPORE", Outcome.MATCHED, i)
-    i = s.invoice(112, "stark", "12345000")  # a VND invoice in a comma-decimal export
+    s.pay("bank_b", d, "2345.60", i, "INV-0111", "GLOBEX GERMNY", Outcome.MATCHED, i)
+    i = s.invoice(112, "stark", "12345000")  # a yen invoice (no decimals) in a comma-decimal export
     s.pay("bank_b", d, "12345000", i, "INV-0112", "STARK COMPONENTS", Outcome.MATCHED, i)
     s.invoice(113, "acme", "640.00")  # the memo names Acme's invoice but another vendor sent the money
     s.pay("bank_a", d, "640.00", None, "INV-0113", "INITECH INC", Outcome.UNMATCHED)
     s.invoice(114, "umbrella", "1180.00")  # the same bill entered twice, written two ways
     s.invoice(115, "umbrella", "1180.00", number="114")
-    s.rows["bank_b"].append({"id": "B-BAD1", "date": d.strftime("%d/%m/%Y"), "amount": "", "currency": "SGD", "memo": "INV-0103", "counterparty": "GLOBEX SINGAPORE"})
-    s.rows["bank_b"].append({"id": "B-BAD2", "date": "31/02/2026", "amount": "10,00", "currency": "SGD", "memo": "", "counterparty": "GLOBEX SINGAPORE"})
+    s.rows["bank_b"].append({"id": "B-BAD1", "date": d.strftime("%d/%m/%Y"), "amount": "", "currency": "EUR", "memo": "INV-0103", "counterparty": "GLOBEX GERMANY"})
+    s.rows["bank_b"].append({"id": "B-BAD2", "date": "31/02/2026", "amount": "10,00", "currency": "EUR", "memo": "", "counterparty": "GLOBEX GERMANY"})
     return s
 
 

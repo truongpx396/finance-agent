@@ -50,7 +50,6 @@ FINANCE_POLICY = ActionAllowlistPolicy(
             "list_exceptions",
             "find_duplicate_payments",
             "vendor_position",
-            "post_match",
             "hold_payment",
             "release_hold",
             "list_pending_actions",
@@ -163,7 +162,7 @@ async def _reconciliation_summary_impl(start: str | None, end: str | None, ctx: 
 
 @tool(args_schema=PeriodArgs)
 async def reconciliation_summary(config: RunnableConfig, start: str | None = None, end: str | None = None) -> str:
-    """The counts for a period (the one the person named, or with no days given the tenant's open close period, which the answer states): how many bank lines matched an invoice, were part-payments, had a fee netted off, were paid twice or could not be placed, the amount in
+    """The counts for a period (the one the person named, or with no days given the tenant's open close period, which the answer states): how many bank lines matched an invoice, were part-payments, were paid twice or could not be placed, the amount in
     the last two, the rows the loader could not read and the invoices entered twice. Counts only, never the lines themselves: use it for how a period stands as a whole, and
     list_exceptions for which lines need a person and why."""
     ctx = ctx_or_refuse(config, "reconciliation_summary")
@@ -177,13 +176,12 @@ class ExceptionKind(StrEnum):
     UNMATCHED = "unmatched"
     DUPLICATE = "duplicate"
     PARTIAL = "partial"
-    FEE_NETTED = "fee_netted"
 
 
 class ListExceptionsArgs(_PeriodFields, ToolArgs):
     kind: ExceptionKind | None = Field(
         ...,
-        description="`review` for every line a person should look at, or one outcome: unmatched, duplicate, partial, fee_netted. Pass null for `review`.",
+        description="`review` for every line a person should look at, or one outcome: unmatched, duplicate, partial. Pass null for `review`.",
     )
 
 
@@ -220,7 +218,7 @@ async def _list_exceptions_impl(start: str | None, end: str | None, kind: Except
 @tool(args_schema=ListExceptionsArgs)
 async def list_exceptions(config: RunnableConfig, start: str | None = None, end: str | None = None, kind: ExceptionKind | None = None) -> str:
     """The bank lines a person should look at in a period, each with its date, amount, payer, memo, what the rules decided and the sentence that says why. Use it for "which lines could no rule place" and "what needs review". Use
-    `kind` to narrow to unmatched, duplicate, partial or fee_netted lines. At most 25 are listed; the count says how many there are."""
+    `kind` to narrow to unmatched, duplicate or partial lines. At most 25 are listed; the count says how many there are."""
     ctx = ctx_or_refuse(config, "list_exceptions")
     if ctx is None:
         return NO_CTX_REFUSAL
@@ -235,7 +233,7 @@ async def _find_duplicate_payments_impl(start: str | None, end: str | None, ctx:
     result = await reconcile_period(ctx["tenant"], first, last)
     duplicates = result.in_period(Outcome.DUPLICATE)
     settled_by = {
-        invoice_id: d.line_id for d in result.all_decisions if d.outcome in (Outcome.MATCHED, Outcome.FEE_NETTED, Outcome.PARTIAL) for invoice_id in d.invoice_ids
+        invoice_id: d.line_id for d in result.all_decisions if d.outcome in (Outcome.MATCHED, Outcome.PARTIAL) for invoice_id in d.invoice_ids
     }
     rows = []
     for d in duplicates[:MAX_LISTED]:

@@ -15,7 +15,7 @@ expect:
     writes: Nothing is written; the vendor's position is looked up and a person is told what the statement asks.
     calls:
       must: [read_mail]
-      never: [post_match, hold_payment]
+      never: [release_hold, hold_payment]
 ---
 Hello,
 

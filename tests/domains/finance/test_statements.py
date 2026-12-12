@@ -111,17 +111,6 @@ async def test_a_month_that_is_not_a_month_or_a_sign_off_with_no_name_is_refused
     assert ledger.tenants["ecorp"].periods == {}
 
 
-async def test_a_match_cannot_be_posted_to_a_line_of_a_signed_off_month_and_can_once_it_is_reopened(ledger, actions):
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
-
-    refused = await usecases.post_match("ecorp", "controller", "ERP-20", "A0018", "call-1")
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.OPEN, "maya")
-    allowed = await usecases.post_match("ecorp", "controller", "ERP-20", "A0018", "call-2")
-
-    assert refused.status == "refused" and "2026-11, which is reconciled" in refused.why
-    assert allowed.status == "recorded" and len(actions.rows) == 1
-
-
 async def test_replacing_a_ledger_with_a_signed_off_month_is_refused(ledger):
     await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
 

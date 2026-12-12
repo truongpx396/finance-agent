@@ -110,7 +110,7 @@ ledger_store: Slot[LedgerStore] = Slot("ledger_store", LedgerStore)
 @dataclass(frozen=True)
 class PendingAction:
     id: int
-    kind: str  # post_match | hold_payment
+    kind: str  # hold_payment (rows of the retired post_match kind may still exist on an old volume)
     invoice_id: str
     bank_line_id: str | None
     reason: str
@@ -150,10 +150,6 @@ class ActionStore(Protocol):
 
     async def holds_proposed_since(self, tenant: str, principal: str, since: datetime) -> int:
         """How many holds `principal` proposed since `since`, released or not: what a runaway proposer is counted by."""
-        ...
-
-    async def complete_actions(self, tenant: str, ids: Sequence[int], completed_by: str, ref: str) -> list[int]:
-        """Marks posted matches `done` with the ERP's reference and returns the ids that were open; the others (done already, not a match, another tenant's) are left alone."""
         ...
 
 
