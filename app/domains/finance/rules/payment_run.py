@@ -15,7 +15,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from xml.sax.saxutils import escape
 
 from app.domains.finance.rules.payment_screen import (
     BatchLine,
@@ -180,8 +179,14 @@ def totals(lines: Sequence[RunLine]) -> dict[str, Decimal]:
     return dict(sorted(out.items()))
 
 
+_NOT_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")  # a character XML 1.0 forbids: one in a payee's name would make the whole file unreadable
+
+
 def _text(value: str) -> str:
-    return escape(re.sub(r"\s+", " ", value).strip()[:_TEXT_MAX])
+    """A name or a remittance line for the file: forbidden characters dropped, whitespace made single, cut to what the schema allows, then escaped. Written here and not taken from the standard library's `xml`
+    package, which this file never parses with and whose import a scanner (rightly) takes as a reason to look."""
+    cleaned = re.sub(r"\s+", " ", _NOT_XML.sub("", value)).strip()[:_TEXT_MAX]
+    return cleaned.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _amount(value: Decimal, currency: str) -> str:

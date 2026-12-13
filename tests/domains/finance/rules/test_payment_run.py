@@ -214,3 +214,16 @@ def test_left_out_carries_what_a_person_needs_to_see_why():
     x = LeftOut("ERP-1", "INV-0001", "acme", Decimal("100.00"), "USD", "on hold")
 
     assert (x.invoice_number, x.why) == ("INV-0001", "on hold")
+
+
+def test_a_character_xml_forbids_in_a_payees_name_is_dropped_so_the_file_still_parses_and_the_name_is_cut_to_what_the_schema_allows():
+    """The escape used to come from the standard library's `xml` package, which does not drop them: one control character in a vendor's name made the whole bank file unreadable."""
+    lines = [RunLine(1, "ERP-1", "INV-0001", "acme", "Acme\x00 &\x0b Sons \U0001f600 " + "x" * 200, DE, Decimal("100.00"), "EUR", "abc123abc123-001")]
+
+    xml = render_pain001(lines, payer_name="Pay\x01er", payers=PAYERS, created=NOW, execute_on=DAY)
+
+    root = ET.fromstring(xml)
+    name = root.find("p:CstmrCdtTrfInitn/p:PmtInf/p:CdtTrfTxInf/p:Cdtr/p:Nm", NS).text
+    assert name.startswith("Acme &amp; Sons".replace("&amp;", "&")) and "\x00" not in xml and "\x0b" not in xml and "\x01" not in xml and len(name) <= 70
+    assert root.find("p:CstmrCdtTrfInitn/p:GrpHdr/p:InitgPty/p:Nm", NS).text == "Payer"
+
