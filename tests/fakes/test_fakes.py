@@ -20,6 +20,7 @@ from app.ports.outbound import trails as trail_ports
 from app.ports.outbound.cost import Override
 from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.approval_hints import RecordingApprovalHints
+from tests.fakes.callbacks import InMemoryCallbackStore
 from tests.fakes.conformance import mismatches
 from tests.fakes.connectors import InMemoryConnectorStore, RecordingConnectorSink
 from tests.fakes.cost import (
@@ -62,6 +63,7 @@ FAKES = [
     (finance_ports.ledger_store, InMemoryLedgerStore),
     (finance_ports.action_store, InMemoryActionStore),
     (finance_ports.payment_screen_store, InMemoryPaymentScreenStore),
+    (finance_ports.callback_store, InMemoryCallbackStore),
 ]
 
 

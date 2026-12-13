@@ -11,6 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
+from app.domains.finance.rules.callback import Callback, Contact
 from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
 from app.domains.finance.rules.reconciliation import BankLine, Invoice
 from app.domains.finance.rules.statements import Statement
@@ -175,4 +176,38 @@ class PaymentScreenStore(Protocol):
 
 
 payment_screen_store: Slot[PaymentScreenStore] = Slot("payment_screen_store", PaymentScreenStore)
+
+
+@dataclass(frozen=True)
+class ContactImport:
+    """What loading a vendor file's phones and emails did. `changed` lists `(vendor, kind)` for a vendor that already had a contact of that kind and now has another: a number or an address
+    that moved, which is the first step of a bank-change fraud and worth a person's look. The first load of a tenant is the baseline and changes nothing."""
+
+    added: int
+    changed: tuple[tuple[str, str], ...]
+    baseline: bool  # this was the tenant's first load of vendor contacts
+
+
+class CallbackStore(Protocol):
+    """The phone numbers a callback may go to, and the callbacks people recorded (postgres-init/47-finance-callbacks.sql, docs/TOOL_PATTERNS.md 196). The agent writes only a callback, through
+    `record_callback`, after a person approves; the contacts come from the ERP's vendor list and are a person's to load."""
+
+    async def contacts(self, tenant: str, vendor: str) -> list[Contact]: ...
+
+    async def import_contacts(self, tenant: str, vendor_contacts: Mapping[str, Sequence[tuple[str, str]]], now: datetime) -> ContactImport:
+        """`vendor -> [(kind, value)]`. Adds what is new with `first_seen` `now` and deletes nothing, so a rerun adds nothing. The first load of a tenant is its baseline."""
+        ...
+
+    async def record_callback(
+        self, tenant: str, mail_id: str, vendor: str, callback: Callback, idempotency_key: str, tool_call_id: str
+    ) -> tuple[int, bool]:
+        """`(id, created)`. Exactly once at the row: a repeated `tool_call_id` or `idempotency_key` inserts nothing and returns the row already there, `created` False."""
+        ...
+
+    async def callbacks(self, tenant: str, mail_id: str) -> list[Callback]:
+        """Every callback recorded for the email, oldest first."""
+        ...
+
+
+callback_store: Slot[CallbackStore] = Slot("callback_store", CallbackStore)
 

@@ -67,6 +67,9 @@ x-app-env: &app-env
   SYSTEM_RUN_MAX_PER_HOUR: ${SYSTEM_RUN_MAX_PER_HOUR:-30}
   SYSTEM_RUN_MAX_OPEN: ${SYSTEM_RUN_MAX_OPEN:-20}
   SYSTEM_RUN_PAUSE_EXPIRY_HOURS: ${SYSTEM_RUN_PAUSE_EXPIRY_HOURS:-24}
+  # The finance agent's limits (docs/FINANCE_CLOSE.md). A container does not read `.env`: before these lines a value set there reached host processes only.
+  FINANCE_MAX_HOLDS_PER_DAY: ${FINANCE_MAX_HOLDS_PER_DAY:-25}
+  FINANCE_CALLBACK_MIN_AGE_DAYS: ${FINANCE_CALLBACK_MIN_AGE_DAYS:-7}
   # Turn hints (specs/035, docs/RUNTIME_PATTERNS.md 168): off until the operator turns them on. A container does not read `.env`: before these lines HINTS_ENABLED=true there
   # left GET /chat/events a 404 and the page polling.
   HINTS_ENABLED: ${HINTS_ENABLED:-false}

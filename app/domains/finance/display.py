@@ -39,6 +39,22 @@ TOOL_DISPLAY: dict[str, ToolDisplay] = {
             r"\bhold\s+(?:was\s+|has been\s+)?(?:placed|recorded)\b",
         ),
     ),
+    "record_callback": ToolDisplay(
+        "Record a callback to a vendor",
+        describe=lambda args: Effect(
+            f"Records that {arg(args, 'phone')} was phoned about the email {arg(args, 'mail_id')} and that the vendor {'confirmed' if arg(args, 'outcome') == 'confirmed' else 'did not confirm'} the change. "
+            "It only counts if that number was on file before the email. Nothing is paid, lifted or sent by this call.",
+            target="Callbacks (a hold for changed bank details is lifted only after a confirmed one)",
+            visible_to=_TEAM,
+            fields=(("Email", arg(args, "mail_id")), ("Number called", arg(args, "phone")), ("Vendor said", arg(args, "outcome")), ("Note", arg(args, "note"))),
+        ),
+        summarize=matched(r"^(?:Already recorded|Recorded) callback #(\d+)", "Callback #{} recorded"),
+        subject=about("mail_id"),
+        claims=(
+            r"\b(?:recorded|logged|noted)\s+(?:the\s+|that\s+|your\s+)?(?:callback|call)\b",
+            r"\bcallback\s+(?:was\s+|has been\s+)?(?:recorded|logged)\b",
+        ),
+    ),
     "release_hold": ToolDisplay(
         "Lift an invoice's payment hold",
         describe=lambda args: Effect(

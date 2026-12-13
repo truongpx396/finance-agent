@@ -8,12 +8,14 @@ from decimal import Decimal
 from typing import Any
 
 from app.domains.finance.ports import (
+    ContactImport,
     ImportResult,
     LedgerInUseError,
     PendingAction,
     StatementRefusedError,
     StoredBatch,
 )
+from app.domains.finance.rules.callback import Callback, Contact
 from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
 from app.domains.finance.rules.reconciliation import (
     BankLine,
@@ -324,4 +326,59 @@ async def batch(tenant: str, batch_id: str) -> StoredBatch | None:
         return None
     lines = tuple(BatchLine(d["n"], d["payee"], d["account"], Decimal(d["amount"]), d["currency"], d["reference"], d["invoice"]) for d in row[3])
     return StoredBatch(row[0], row[1], row[2], lines, tuple((a, b) for a, b in row[4]))
+
+
+async def contacts(tenant: str, vendor: str) -> list[Contact]:
+    sql = "SELECT kind, value, first_seen, baseline FROM fin_vendor_contacts WHERE tenant = %s AND vendor = %s ORDER BY first_seen, kind, value"
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, vendor])
+        return [Contact(kind, value, first_seen, baseline) for kind, value, first_seen, baseline in await cur.fetchall()]
+
+
+async def import_contacts(tenant: str, vendor_contacts: Mapping[str, Sequence[tuple[str, str]]], now: datetime) -> ContactImport:
+    """Adds what is new and deletes nothing. The first load of a tenant (no row yet) is the baseline; after it, a vendor that already had a contact of a kind and gets another is `changed`.
+    One transaction under the tenant's lock, so two loads cannot both believe they are the first."""
+    added, changed = 0, []
+    async with get_connection() as conn:
+        await _lock_ledger(conn, tenant)
+        cur = await conn.execute("SELECT 1 FROM fin_vendor_contacts WHERE tenant = %s LIMIT 1", [tenant])
+        baseline = await cur.fetchone() is None
+        for vendor, pairs in vendor_contacts.items():
+            for kind, value in pairs:
+                cur = await conn.execute("SELECT count(*) FROM fin_vendor_contacts WHERE tenant = %s AND vendor = %s AND kind = %s", [tenant, vendor, kind])
+                had = int((await cur.fetchone() or [0])[0])
+                cur = await conn.execute(
+                    "INSERT INTO fin_vendor_contacts (tenant, vendor, kind, value, first_seen, baseline) VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING value",
+                    [tenant, vendor, kind, value, now, baseline],
+                )
+                if await cur.fetchone() is not None:
+                    added += 1
+                    if had and not baseline and (vendor, kind) not in changed:
+                        changed.append((vendor, kind))
+    return ContactImport(added, tuple(changed), baseline)
+
+
+async def record_callback(tenant: str, mail_id: str, vendor: str, callback: Callback, idempotency_key: str, tool_call_id: str) -> tuple[int, bool]:
+    """One callback, exactly once at the row (the same two keys as `record_action`): either one refusing the insert reads the row already there back."""
+    insert = (
+        "INSERT INTO fin_callbacks (tenant, mail_id, vendor, phone, called_by, called_at, confirmed, note, tool_call_id, idempotency_key) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(insert, [tenant, mail_id, vendor, callback.phone, callback.called_by, callback.called_at, callback.confirmed, callback.note, tool_call_id, idempotency_key])
+        row = await cur.fetchone()
+        if row is not None:
+            return int(row[0]), True
+        cur = await conn.execute("SELECT id FROM fin_callbacks WHERE tenant = %s AND (idempotency_key = %s OR tool_call_id = %s) ORDER BY id LIMIT 1", [tenant, idempotency_key, tool_call_id])
+        existing = await cur.fetchone()
+    if existing is None:
+        raise RuntimeError("a callback was refused by a constraint but no row holds its keys")  # a CHECK, not a conflict: let the tool's timeout/idempotency layer report it
+    return int(existing[0]), False
+
+
+async def callbacks(tenant: str, mail_id: str) -> list[Callback]:
+    sql = "SELECT phone, called_by, called_at, confirmed, note, id FROM fin_callbacks WHERE tenant = %s AND mail_id = %s ORDER BY id"
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, mail_id])
+        return [Callback(phone, by, at, confirmed, note, int(row_id)) for phone, by, at, confirmed, note, row_id in await cur.fetchall()]
 

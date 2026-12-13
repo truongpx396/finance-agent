@@ -21,6 +21,12 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from app.domains.finance.rules.callback import (
+    EMAIL,
+    PHONE,
+    normalize_email,
+    normalize_phone,
+)
 from app.domains.finance.rules.reconciliation import (
     Invoice,
     InvoiceKind,
@@ -72,6 +78,8 @@ _INVOICE_COLUMNS: Mapping[str, tuple[str, ...]] = {
 _REQUIRED = ("vendor", "number", "amount")
 _VENDOR_COLUMNS = {"vendor": ("vendor", "vendorname", "supplier", "suppliername", "contactname", "contact")}  # `name` is an alias here, not the vendor
 _ALIAS_COLUMNS = ("name", "alias", "aka", "bankname", "payername", "company", "companyname", "legalname")
+_PHONE_COLUMNS = ("phone", "telephone", "tel", "phonenumber", "mainphone", "contactphone", "mobile")
+_EMAIL_COLUMNS = ("email", "emailaddress", "mainemail", "contactemail")
 
 _KINDS = {
     **dict.fromkeys(("", "invoice", "bill", "standard", "supplier_invoice", "vendor_invoice"), InvoiceKind.INVOICE),  # `standard` is Oracle Payables' (always positive)
@@ -210,6 +218,25 @@ def read_vendor_file(name: str, raw: bytes) -> dict[str, list[str]]:
         names = vendors.setdefault(vendor, [])
         names += [row[i].strip() for i in alias_at if i < len(row) and row[i].strip() and row[i].strip() not in names]
     return vendors
+
+
+def read_vendor_contacts(name: str, raw: bytes) -> dict[str, list[tuple[str, str]]]:
+    """`vendor -> [(kind, value)]` for the phone and email columns of a vendor file (`phone` or `email`, normalized: `callback.normalize_phone`). A value that is not a number or an address is left out,
+    and a vendor with none is absent. These are where a callback goes (docs/TOOL_PATTERNS.md 196): read from the ERP's own list, never from an email."""
+    rows, at, header, _ = _records(raw, _VENDOR_COLUMNS, ("vendor",), name)
+    phone_at = [i for i, h in enumerate(header) if _key(h) in _PHONE_COLUMNS]
+    email_at = [i for i, h in enumerate(header) if _key(h) in _EMAIL_COLUMNS]
+    contacts: dict[str, list[tuple[str, str]]] = {}
+    for _, row in rows:
+        vendor = row[at["vendor"]].strip() if at["vendor"] < len(row) else ""
+        if not vendor:
+            continue
+        found = [(PHONE, normalize_phone(row[i])) for i in phone_at if i < len(row)] + [(EMAIL, normalize_email(row[i])) for i in email_at if i < len(row)]
+        listed = contacts.get(vendor, [])
+        added = [(kind, value) for kind, value in found if value and (kind, value) not in listed]
+        if added:
+            contacts[vendor] = listed + added
+    return contacts
 
 
 def merged_vendors(invoices: Sequence[Invoice], listed: Mapping[str, Sequence[str]] | None = None) -> dict[str, list[str]]:

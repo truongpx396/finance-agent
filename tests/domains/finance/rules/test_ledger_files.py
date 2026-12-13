@@ -143,3 +143,29 @@ def test_two_vendors_that_are_one_name_once_punctuation_is_ignored_are_a_vendor_
 
     with pytest.raises(ValueError, match="listed under both"):
         VendorDirectory(merged_vendors(f.invoices))
+
+
+def test_a_vendor_files_phone_and_email_columns_are_the_contacts_a_callback_may_use_and_are_not_names():
+    from app.domains.finance.rules.ledger_files import (
+        read_vendor_contacts,
+        read_vendor_file,
+    )
+
+    raw = b"Vendor,Company,Phone,Email\n\"Acme Corp, Inc.\",ACME GMBH,+1 (555) 010-0100,AP@Acme.Example\nGlobex LLC,Globex Holdings,not a number,\nInitech,,,\nAcme Corp\xc2\xa0Again,,555-0100,555-0100\n"
+
+    contacts = read_vendor_contacts("vendors.csv", raw)
+
+    assert contacts == {
+        "Acme Corp, Inc.": [("phone", "+15550100100"), ("email", "ap@acme.example")],
+        "Acme Corp\xa0Again": [("phone", "5550100")],
+    }, "a value that is not a number or an address is left out, and a vendor with nothing usable is absent"
+    assert read_vendor_file("vendors.csv", raw)["Acme Corp, Inc."] == ["ACME GMBH"], "the phone and the email are not names a bank may print"
+
+
+def test_the_sample_vendor_list_gives_each_vendor_its_phone():
+    from app.domains.finance.rules.ledger_files import read_vendor_contacts
+
+    contacts = read_vendor_contacts("vendors-list.csv", (FILES / "vendors-list.csv").read_bytes())
+
+    assert contacts == {"Acme Corp, Inc.": [("phone", "5550100")], "Globex LLC": [("phone", "5550101")]}
+
