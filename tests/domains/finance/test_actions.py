@@ -37,8 +37,8 @@ async def test_a_later_copy_of_an_invoice_can_be_held_as_a_likely_duplicate_for_
 
     assert out.status == "recorded"
     [(_, row, key, _)] = actions.rows
-    assert (row.kind, row.invoice_id, row.bank_line_id, row.reason, row.amount) == ("hold_payment", "ERP-115", None, "likely_duplicate", Decimal("1180.00"))
-    assert key == "hold_payment:ERP-115:-"
+    assert (row.kind, row.invoice_id, row.reason, row.amount) == ("hold_payment", "ERP-115", "likely_duplicate", Decimal("1180.00"))
+    assert key == "hold_payment:ERP-115"
 
 
 async def test_the_original_of_a_duplicate_group_is_never_held_as_a_duplicate(ledger, actions):

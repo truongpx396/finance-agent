@@ -1,4 +1,4 @@
-"""The statement check and the month's steps: pure, no store, no clock."""
+"""The statement check and the month helpers: pure, no store, no clock."""
 from datetime import date
 from decimal import Decimal
 
@@ -6,15 +6,11 @@ import pytest
 
 from app.domains.finance.rules.reconciliation import BankLine, Direction
 from app.domains.finance.rules.statements import (
-    PeriodState,
     Statement,
     month_bounds,
-    months_between,
     movement,
-    oldest_open_month,
     period_of,
     statement_refusal,
-    transition_refusal,
 )
 
 
@@ -69,27 +65,9 @@ def test_an_overdrawn_account_and_an_empty_month_both_foot():
     assert statement_refusal(stmt("500.00", "500.00"), []) is None
 
 
-def test_a_day_belongs_to_one_month_and_a_range_names_each_month_it_touches():
+def test_a_day_belongs_to_one_month():
     assert period_of(date(2026, 11, 30)) == "2026-11"
-    assert months_between(date(2026, 11, 20), date(2027, 2, 3)) == ["2026-11", "2026-12", "2027-01", "2027-02"]
-    assert months_between(date(2026, 11, 1), date(2026, 11, 30)) == ["2026-11"]
-
-
-@pytest.mark.parametrize(
-    ("current", "target", "ok"),
-    [
-        (PeriodState.OPEN, PeriodState.RECONCILED, True),
-        (PeriodState.RECONCILED, PeriodState.OPEN, True),  # a person reopens a month they signed off
-        (PeriodState.RECONCILED, PeriodState.LOCKED, True),
-        (PeriodState.OPEN, PeriodState.LOCKED, False),  # locking is the step after someone has signed off
-        (PeriodState.LOCKED, PeriodState.OPEN, False),
-        (PeriodState.LOCKED, PeriodState.RECONCILED, False),
-        (PeriodState.OPEN, PeriodState.OPEN, True),  # the state it is already in is not a change
-        (PeriodState.LOCKED, PeriodState.LOCKED, True),
-    ],
-)
-def test_a_month_takes_one_step_at_a_time_and_a_locked_month_takes_none(current, target, ok):
-    assert (transition_refusal(current, target) is None) is ok
+    assert period_of(date(2027, 1, 1)) == "2027-01"
 
 
 @pytest.mark.parametrize(
@@ -99,11 +77,3 @@ def test_a_month_takes_one_step_at_a_time_and_a_locked_month_takes_none(current,
 def test_a_month_runs_from_its_first_day_to_its_last_including_december_and_leap_years(month, first, last):
     assert month_bounds(month) == (first, last)
 
-
-def test_the_close_period_is_the_oldest_month_with_lines_nobody_signed_off():
-    signed = {"2026-09": "locked", "2026-10": "reconciled"}
-
-    assert oldest_open_month(date(2026, 9, 15), date(2026, 12, 2), signed) == "2026-11"
-    assert oldest_open_month(date(2026, 9, 15), date(2026, 12, 2), {}) == "2026-09"
-    assert oldest_open_month(date(2026, 9, 15), date(2026, 10, 2), signed) is None, "every month with lines is signed off: there is no open period"
-    assert oldest_open_month(date(2026, 9, 15), date(2026, 9, 15), {"2026-08": "locked"}) == "2026-09", "a signed-off month before the first line is nothing to the answer"

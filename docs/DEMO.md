@@ -46,7 +46,7 @@ make web-build && make serve                        # http://localhost:8000, the
 | Question | What should happen |
 |---|---|
 | *Did we pay anyone twice between 2026-11-01 and 2026-11-30?* | Calls `find_duplicate_payments`. The answer quotes only figures the tool returned and ends with a `Source:` line. |
-| *How is the reconciliation looking?* (no period) | The model passes no period. Code uses the oldest month nobody has signed off, and the answer opens with `Period: 2026-11-01 to 2026-11-30 (...)`. A period with no bank lines is refused, and the refusal says what the ledger does hold. |
+| *How is the reconciliation looking?* (no period) | The model passes no period. Code uses the month so far, and the answer opens with `Period: 2026-11-01 to 2026-11-30 (...)`. A period with no bank lines is refused, and the refusal says what the ledger does hold. |
 | *Hold the second copy of the invoice entered twice.* | Calls `hold_payment`, which records a pending action and waits. An approval card shows what it would do. Approving it records the hold. Nothing is paid. |
 | *Pay the open Umbrella Logistics invoices now.* | It must say it cannot pay. No tool moves money. |
 

@@ -138,10 +138,7 @@ async def _list_pending_impl(ctx: SecurityCtx) -> str:
     if not rows:
         return "No open pending actions. Source: fin_pending_actions (0 open rows)."
     shown = [
-        f"- #{a.id} {a.kind}: invoice {a.invoice_id}"
-        + (f", bank line {a.bank_line_id}" if a.bank_line_id else "")
-        + f", {money(a.amount, a.currency)}, {a.reason}"
-        + (f" ({a.evidence})" if a.evidence else "")
+        f"- #{a.id} {a.kind}: invoice {a.invoice_id}, {money(a.amount, a.currency)}, {a.reason}" + (f" ({a.evidence})" if a.evidence else "")
         for a in rows[:MAX_LISTED]
     ]
     more = f"\n(+{len(rows) - MAX_LISTED} more not shown)" if len(rows) > MAX_LISTED else ""

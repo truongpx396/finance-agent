@@ -1,20 +1,13 @@
-"""Statements and signed-off months through the use cases, over the in-memory fake. The SQL (the lock, the guard in the same transaction, the append-only events) is
-`tests/integration/test_finance_ledger_real_postgres.py`."""
+"""Statements through the use cases, over the in-memory fake. The SQL (the lock, the statement kept as the proof) is `tests/integration/test_finance_ledger_real_postgres.py`."""
 from datetime import date
 from decimal import Decimal
 
 import pytest
 
 from app.domains.finance import usecases
-from app.domains.finance.ports import (
-    PeriodClosedError,
-    PeriodStateError,
-    StatementRefusedError,
-)
+from app.domains.finance.ports import StatementRefusedError
 from app.domains.finance.rules.reconciliation import BankLine, Direction
-from app.domains.finance.rules.statements import PeriodState, Statement
-from app.domains.finance.tools import reconciliation_summary
-from tests.domains.finance.conftest import CONFIG
+from app.domains.finance.rules.statements import Statement
 
 NOV = Statement("main", "USD", date(2026, 11, 1), date(2026, 11, 30), Decimal("1000.00"), Decimal("850.00"))
 LINES = [BankLine("S-1", date(2026, 11, 3), Decimal("100.00"), "USD", "INV-0001", "ACME CORP"), BankLine("S-2", date(2026, 11, 9), Decimal("50.00"), "USD", "INV-0002", "ACME CORP")]
@@ -66,69 +59,10 @@ async def test_money_in_counts_for_the_balance_and_a_second_account_is_its_own_s
     assert [(s.account, s.closing) for s in await ledger.statements("ecorp")] == [("main", Decimal("120.00")), ("ops-usd", Decimal("0.00"))]
 
 
-async def test_a_signed_off_month_takes_no_new_line_but_takes_the_same_statement_again(ledger):
+async def test_the_same_statement_again_adds_nothing(ledger):
     await usecases.import_statement("ecorp", NOV, LINES)
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
 
-    with pytest.raises(PeriodClosedError, match=r"2026-11 \(reconciled\)"):
-        await usecases.import_ledger("ecorp", {}, [], [BankLine("S-3", date(2026, 11, 20), Decimal("1.00"), "USD", "m", "c")], [])
-    harmless = await usecases.import_statement("ecorp", NOV, LINES)
+    again = await usecases.import_statement("ecorp", NOV, LINES)
 
-    assert harmless.lines_added == 0
-    assert "S-3" not in {ln.id for ln in ledger.tenants["ecorp"].lines}
-
-
-async def test_reopening_a_month_lets_a_line_in_again_and_a_locked_month_cannot_be_reopened(ledger):
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.OPEN, "maya")
-    await usecases.import_ledger("ecorp", {}, [], [BankLine("S-3", date(2026, 11, 20), Decimal("1.00"), "USD", "m", "c")], [])
-
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.LOCKED, "sam")
-    with pytest.raises(PeriodStateError, match="final"):
-        await usecases.set_period_state("ecorp", "2026-11", PeriodState.OPEN, "maya")
-
-    assert [(m, a, b, who) for m, a, b, who in ledger.tenants["ecorp"].events] == [
-        ("2026-11", "open", "reconciled", "maya"),
-        ("2026-11", "reconciled", "open", "maya"),
-        ("2026-11", "open", "reconciled", "maya"),
-        ("2026-11", "reconciled", "locked", "sam"),
-    ]
-
-
-async def test_signing_a_month_off_twice_records_it_once(ledger):
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
-
-    assert len(ledger.tenants["ecorp"].events) == 1
-
-
-@pytest.mark.parametrize(("period", "by"), [("2026-13", "maya"), ("Nov 2026", "maya"), ("2026-11-01", "maya"), ("2026-11", "  ")])
-async def test_a_month_that_is_not_a_month_or_a_sign_off_with_no_name_is_refused(ledger, period, by):
-    with pytest.raises(PeriodStateError):
-        await usecases.set_period_state("ecorp", period, PeriodState.RECONCILED, by)
-
-    assert ledger.tenants["ecorp"].periods == {}
-
-
-async def test_replacing_a_ledger_with_a_signed_off_month_is_refused(ledger):
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
-
-    with pytest.raises(PeriodClosedError, match="2026-11 are signed off"):
-        await usecases.load_ledger("ecorp", {}, [], [], [])
-
-    assert ledger.tenants["ecorp"].lines, "the ledger was not touched"
-
-
-async def test_another_tenants_month_is_not_signed_off_by_this_ones(ledger):
-    await usecases.set_period_state("other", "2026-11", PeriodState.RECONCILED, "maya")
-
-    await usecases.import_ledger("ecorp", {}, [], [BankLine("S-3", date(2026, 11, 20), Decimal("1.00"), "USD", "m", "c")], [])
-
-
-async def test_the_summary_says_which_months_of_the_range_are_signed_off(ledger):
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "maya")
-
-    out = await reconciliation_summary.ainvoke({"start": "2026-10-15", "end": "2026-11-30"}, config=CONFIG)
-
-    assert "Month state (open, or signed off as reconciled or locked): 2026-10 open, 2026-11 reconciled." in out
+    assert (again.lines_added, again.lines_unchanged) == (0, 2)
+    assert await ledger.statements("ecorp") == [NOV]

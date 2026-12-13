@@ -75,7 +75,7 @@ _PER_DOMAIN: dict[str, dict[str, dict]] = {
     "support-public": {"use_skill": {"name": "public-support-help"}},
     "ops": {"use_skill": {"name": "shift-handover"}, "run_subagent": {"subagent_name": "metrics-researcher", "task": "t"}},
     "sales": {"use_skill": {"name": "deal-economics"}, "run_subagent": {"subagent_name": "lead-researcher", "task": "t"}},
-    "finance": {"use_skill": {"name": "month-end-reconciliation"}},
+    "finance": {"use_skill": {"name": "daily-bank-check"}},
 }
 
 

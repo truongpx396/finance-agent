@@ -1,4 +1,4 @@
--- What the payment-batch screen checks a batch against and keeps (app/core/payment_screen.py, app/domains/finance/store.py, docs/TOOL_PATTERNS.md 190).
+-- What the payment-batch screen checks a batch against and keeps (app/domains/finance/rules/payment_screen.py, app/domains/finance/store.py, docs/TOOL_PATTERNS.md 190).
 --
 -- `fin_vendor_accounts`: the accounts a vendor is paid on, normalized (no spaces or hyphens, capitals). `last_paid` is the last day a SAFE batch paid the vendor on it (a batch that
 -- passed every check, so an account an attacker slipped into one flagged batch never becomes "the one we always use"); `verified_on` and `verified_by` are a person confirming it with the

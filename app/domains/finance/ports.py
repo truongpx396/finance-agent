@@ -1,4 +1,4 @@
-"""The close assistant's system of record: vendors, ERP invoices, cleaned bank lines and the rows that could not be read, and the actions a person approved it to record.
+"""The payment-control assistant's system of record: vendors, ERP invoices, cleaned bank lines and the rows that could not be read, and the holds a person approved it to record.
 
 Every method takes the tenant (the caller's `SecurityCtx`, never the model's) and the adapter scopes its statement by it. The agent only reads the ledger. Two things write it,
 both the loader's (a script, later an ERP integration): `import_ledger` adds what is new and deletes nothing, so running it twice leaves the same rows (Principle IV), and
@@ -32,14 +32,6 @@ class ImportResult:
 
 class LedgerInUseError(ValueError):
     """A replacement would delete a row an open action points at; the message names the actions."""
-
-
-class PeriodClosedError(ValueError):
-    """A change a signed-off month does not take: a new line dated in it, or a replacement of a ledger that has such months."""
-
-
-class PeriodStateError(ValueError):
-    """A month cannot take that step (locked is final; reconciled comes between open and locked)."""
 
 
 class StatementRefusedError(ValueError):
@@ -79,22 +71,14 @@ class LedgerStore(Protocol):
         ...
 
     async def import_statement(self, tenant: str, statement: Statement, lines: Sequence[BankLine]) -> ImportResult:
-        """A statement's lines and its balances, together or not at all (the caller has checked they add up). Raises `PeriodClosedError` for a new line in a signed-off month and
-        `StatementRefusedError` when another statement for the same account and last day is already on file."""
+        """A statement's lines and its balances, together or not at all (the caller has checked they add up). Raises `StatementRefusedError` when another statement for the same
+        account and last day is already on file."""
         ...
 
     async def statements(self, tenant: str) -> list[Statement]: ...
 
     async def bank_line_span(self, tenant: str) -> tuple[date, date] | None:
         """The first and last day any bank line is dated, or None for an empty ledger: what a period is checked against before a figure is given for it."""
-        ...
-
-    async def period_states(self, tenant: str) -> dict[str, str]:
-        """`month -> reconciled | locked` for the months that are not open; a month with no entry is open."""
-        ...
-
-    async def set_period_state(self, tenant: str, period: str, target: str, changed_by: str) -> None:
-        """One step of a month's sign-off, recorded with who took it; the state it is already in is a no-op. Raises `PeriodStateError` for a step the month cannot take."""
         ...
 
     async def replace_ledger(
@@ -105,7 +89,7 @@ class LedgerStore(Protocol):
         lines: Sequence[BankLine],
         rejected: Sequence[tuple[str, str, str]],
     ) -> None:
-        """The tenant's whole ledger, replaced. Raises `LedgerInUseError` (and changes nothing) when an open action points at an invoice or a line the new ledger lacks."""
+        """The tenant's whole ledger, replaced. Raises `LedgerInUseError` (and changes nothing) when an open hold points at an invoice the new ledger lacks."""
         ...
 
 
@@ -115,9 +99,8 @@ ledger_store: Slot[LedgerStore] = Slot("ledger_store", LedgerStore)
 @dataclass(frozen=True)
 class PendingAction:
     id: int
-    kind: str  # hold_payment (rows of the retired post_match kind may still exist on an old volume)
+    kind: str  # hold_payment, the one kind
     invoice_id: str
-    bank_line_id: str | None
     reason: str
     amount: Decimal
     currency: str
@@ -135,7 +118,6 @@ class ActionStore(Protocol):
         proposed_by: str,
         kind: str,
         invoice_id: str,
-        bank_line_id: str | None,
         reason: str,
         amount: Decimal,
         currency: str,

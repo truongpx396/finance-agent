@@ -1,7 +1,7 @@
-"""Tools for the finance domain (app/domains/finance/domain.py): the close assistant's reads (its writes are `action_tools.py`).
+"""Tools for the finance domain (app/domains/finance/domain.py): the payment-control assistant's reads (its writes are `action_tools.py`).
 
-Four typed tools, none of which writes and none of which takes a query: a period or a vendor in, figures out. The period is not the model's choice: it passes the days a person named, or
-nothing, and `usecases.resolve_period` settles which period the figures are for (the tenant's open close period when none was named) and says so as the first line of every answer. Every number in an answer is one of these tools' output, computed
+Five typed tools, none of which writes and none of which takes a query: a period, a vendor or a batch in, figures out. The period is not the model's choice: it passes the days a person named, or
+nothing, and `usecases.resolve_period` settles which period the figures are for (the month so far when none was named) and says so as the first line of every answer. Every number in an answer is one of these tools' output, computed
 by `app/domains/finance/rules/reconciliation.py` over the tenant's ledger (the model adds nothing up), and every output ends with a `Source:` line naming the tables, the period and the row
 counts, so an answer can say where it came from. Text a bank or a vendor wrote (a payer's name, a memo, the reason a row was refused) goes inside the untrusted frame.
 """
@@ -35,7 +35,6 @@ from app.domains.finance.usecases import (
     ResolvedPeriod,
     amount_by_currency,
     invoice_balances,
-    month_states,
     reconcile_period,
     resolve_period,
     screen_stored,
@@ -95,7 +94,7 @@ class _PeriodFields(BaseModel):
     start: str | None = Field(
         ...,
         description="First day of the period as YYYY-MM-DD, only when the person gave one, exactly as they gave it. When they named no period, pass null for both start and end: "
-        "the tenant's open close period is used and the answer says which. Never choose a period or a year yourself.",
+        "the month so far is used (from the first of the month of the latest bank line to that line) and the answer says which. Never choose a period or a year yourself.",
     )
     end: str | None = Field(
         ...,
@@ -126,7 +125,7 @@ class _PeriodFields(BaseModel):
 
 
 class PeriodArgs(_PeriodFields, ToolArgs):
-    """A period and nothing else; both days may be null, and then the tenant's open close period is used."""
+    """A period and nothing else; both days may be null, and then the month so far is used."""
 
 
 def _days(start: str | None, end: str | None) -> tuple[date | None, date | None]:
@@ -156,7 +155,6 @@ async def _reconciliation_summary_impl(start: str | None, end: str | None, ctx: 
         f"Amount in unmatched and duplicate lines, by currency: {totals_text(amount_by_currency(result, result.in_period(Outcome.UNMATCHED) + result.in_period(Outcome.DUPLICATE)))}.",
         f"Invoices entered twice in the ERP: {len(result.duplicate_invoices())}.",
         f"Rows excluded when the ledger was loaded: {len(result.rejected)} (a row that could not be read has no date, so this counts the whole ledger, not the period).",
-        "Month state (open, or signed off as reconciled or locked): " + ", ".join(f"{month} {state}" for month, state in await month_states(ctx["tenant"], first, last)) + ".",
     ]
     if result.rejected:
         lines.append(frame_untrusted("\n".join(f"- {row_id} ({source}): {why}" for row_id, source, why in result.rejected[:MAX_LISTED])))
@@ -166,7 +164,7 @@ async def _reconciliation_summary_impl(start: str | None, end: str | None, ctx: 
 
 @tool(args_schema=PeriodArgs)
 async def reconciliation_summary(config: RunnableConfig, start: str | None = None, end: str | None = None) -> str:
-    """The counts for a period (the one the person named, or with no days given the tenant's open close period, which the answer states): how many bank lines matched an invoice, were part-payments, were paid twice or could not be placed, the amount in
+    """The counts for a period (the one the person named, or with no days given the month so far, which the answer states): how many bank lines matched an invoice, were part-payments, were paid twice or could not be placed, the amount in
     the last two, the rows the loader could not read and the invoices entered twice. Counts only, never the lines themselves: use it for how a period stands as a whole, and
     list_exceptions for which lines need a person and why."""
     ctx = ctx_or_refuse(config, "reconciliation_summary")
@@ -178,14 +176,13 @@ async def reconciliation_summary(config: RunnableConfig, start: str | None = Non
 class ExceptionKind(StrEnum):
     REVIEW = "review"  # everything a person should look at
     UNMATCHED = "unmatched"
-    DUPLICATE = "duplicate"
-    PARTIAL = "partial"
+    PARTIAL = "partial"  # payments made twice are find_duplicate_payments', which also names the first payment and what may be recovered
 
 
 class ListExceptionsArgs(_PeriodFields, ToolArgs):
     kind: ExceptionKind | None = Field(
         ...,
-        description="`review` for every line a person should look at, or one outcome: unmatched, duplicate, partial. Pass null for `review`.",
+        description="`review` for every line a person should look at, or one outcome: unmatched or partial. Pass null for `review`.",
     )
 
 
@@ -222,7 +219,7 @@ async def _list_exceptions_impl(start: str | None, end: str | None, kind: Except
 @tool(args_schema=ListExceptionsArgs)
 async def list_exceptions(config: RunnableConfig, start: str | None = None, end: str | None = None, kind: ExceptionKind | None = None) -> str:
     """The bank lines a person should look at in a period, each with its date, amount, payer, memo, what the rules decided and the sentence that says why. Use it for "which lines could no rule place" and "what needs review". Use
-    `kind` to narrow to unmatched, duplicate or partial lines. At most 25 are listed; the count says how many there are."""
+    `kind` to narrow to unmatched or partial lines; payments made twice are find_duplicate_payments'. At most 25 are listed; the count says how many there are."""
     ctx = ctx_or_refuse(config, "list_exceptions")
     if ctx is None:
         return NO_CTX_REFUSAL

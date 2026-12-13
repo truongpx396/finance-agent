@@ -62,7 +62,7 @@ async def test_it_asks_for_the_close_in_finance_with_the_days_reference_and_no_l
     code = await job.run_once(dry_run=False, now=ONE_AM)
 
     assert code == 0
-    assert starter.calls == [{"domain": "finance", "playbook": "nightly-close", "ref": "close-2026-11-30", "labels": (), "autonomous": False}]
+    assert starter.calls == [{"domain": "finance", "playbook": "daily-bank-check", "ref": "close-2026-11-30", "labels": (), "autonomous": False}]
     assert "close-2026-11-30 was started" in capsys.readouterr().out
 
 
@@ -118,5 +118,5 @@ async def test_with_nothing_configured_it_does_nothing_and_names_the_settings_no
 async def test_a_dry_run_says_what_it_would_start_and_calls_nothing(configured, starter, capsys):
     assert await job.run_once(dry_run=True, now=ONE_AM) == 0
 
-    assert "would start the nightly-close playbook in finance for close-2026-11-30" in capsys.readouterr().out
+    assert "would start the daily-bank-check playbook in finance for close-2026-11-30" in capsys.readouterr().out
     assert starter.calls == []

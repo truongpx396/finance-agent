@@ -553,7 +553,7 @@ class Settings(BillingSettings):
     system_run_max_open: int = Field(default=20, ge=1)  # per tenant: runs in progress or paused; over it a start is a 429, so a pile of unanswered pauses is bounded
     system_run_pause_expiry_hours: int = Field(default=24, ge=1)  # a pause nobody answered in this long is cancelled, never approved
 
-    # The finance close assistant (docs/FINANCE_CLOSE.md). A hold only blocks, but a model that proposes dozens in a day is wrong or manipulated, and each one stops a vendor being paid.
+    # The finance payment-control assistant (docs/FINANCE_CLOSE.md). A hold only blocks, but a model that proposes dozens in a day is wrong or manipulated, and each one stops a vendor being paid.
     finance_max_holds_per_day: int = Field(default=25, ge=1)  # per tenant and person: holds proposed in the last 24 hours (released ones count); over it a hold is refused until a person raises it
 
     # The team mailbox (specs/033): a watcher (`make mail-watch`) that triages a shared inbox and starts a system run, through the API, for each message the team must decide.

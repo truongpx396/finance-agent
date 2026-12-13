@@ -1,4 +1,4 @@
-"""How a person is told about the finance domain's tools (`ToolDisplay`, specs/025). The four reads and `list_pending_actions` have no approval card; `hold_payment` and
+"""How a person is told about the finance domain's tools (`ToolDisplay`, specs/025). The five reads and `list_pending_actions` have no approval card; `hold_payment` and
 `release_hold` do, and say that they only record: nothing is paid, posted or sent by any of them. A release says what it allows, because that is the one that lets money go."""
 from collections.abc import Mapping
 from typing import Any
@@ -13,7 +13,7 @@ _TEAM = "The finance team"
 def _period(args: Mapping[str, Any]) -> str | None:
     if args.get("start") and args.get("end"):
         return f"{args['start']} to {args['end']}"
-    return "the open close period" if "start" in args else None  # the call was made and named no days; an empty `args` is a call not yet read
+    return "the month so far" if "start" in args else None  # the call was made and named no days; an empty `args` is a call not yet read
 
 
 TOOL_DISPLAY: dict[str, ToolDisplay] = {
