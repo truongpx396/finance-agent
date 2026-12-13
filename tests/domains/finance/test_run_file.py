@@ -4,33 +4,16 @@ The point of the run is the line it will not cross: a held invoice, one already 
 the file holds only clean payments and says why the others are not in it, the same set of invoices is one run, the next run does not pay Monday's invoices again, and the account money leaves from is the
 operator's setting and nothing the model can name."""
 import xml.etree.ElementTree as ET
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, timedelta
 
 import pytest
 
 from app.core.config import settings
 from app.domains.finance import usecases
 from app.domains.finance.rules.payment_files import parse_batch
-from tests.domains.finance.conftest import CONFIG
+from tests.domains.finance.conftest import CONFIG, GB, NOW, run
 
-DE = "DE89370400440532013000"
-GB = "GB82WEST12345698765432"
-NOW = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
 NS = {"p": "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"}
-
-
-@pytest.fixture
-async def ready(ledger, actions, callbacks, screen_store, runs, outbox, mailbox, monkeypatch):
-    """The seeded month, a paying account for USD and EUR, and the vendors' accounts on file (acme and umbrella, paid on them before)."""
-    monkeypatch.setattr(settings, "finance_payer_name", "Northbridge for Ecorp")
-    monkeypatch.setattr(settings, "finance_payer_accounts", f"EUR={DE}:COBADEFFXXX,USD={GB}")
-    monkeypatch.setattr(settings, "finance_drop_prefix", "finance-drop")
-    await usecases.import_vendor_accounts("ecorp", [("acme", "DE75512108001245126199", date(2026, 10, 15)), ("umbrella", "FR1420041010050500013M02606", date(2026, 10, 15))])
-    return outbox
-
-
-async def run(ids=("ERP-110",), due_by=None, now=NOW, by="controller"):
-    return await usecases.prepare_run("ecorp", by, list(ids), due_by, now=now)
 
 
 async def test_a_clean_invoice_is_written_at_what_is_owed_to_the_account_on_file_and_the_file_reads_back_as_that_payment(ready, runs):
@@ -39,7 +22,7 @@ async def test_a_clean_invoice_is_written_at_what_is_owed_to_the_account_on_file
     assert out.status == "prepared" and len(out.lines) == 1 and out.lines[0].invoice_id == "ERP-110"
     assert out.file_key == f"finance-drop/outbox/run-{out.run_id}.xml" and out.execute_on == date(2026, 12, 15)
     lines, unread = parse_batch("run.xml", ready.objects[out.file_key])
-    assert unread == [] and [(ln.payee, ln.account, str(ln.amount), ln.currency, ln.reference) for ln in lines] == [("Acme Corp", "DE75512108001245126199", "900.00", "USD", "INV-0110")]
+    assert unread == [] and [(ln.payee, ln.account, str(ln.amount), ln.currency, ln.reference) for ln in lines] == [("Acme Corp", "DE75512108001245126199", "900.00", "USD", f"INV-0110 {out.lines[0].end_to_end_id}")]
     root = ET.fromstring(ready.objects[out.file_key])
     assert root.find("p:CstmrCdtTrfInitn/p:PmtInf/p:DbtrAcct/p:Id/p:IBAN", NS).text == GB, "the money leaves from the operator's account for that currency"
     assert await runs.run("ecorp", out.run_id) is not None
@@ -53,7 +36,7 @@ async def test_a_held_invoice_is_never_in_the_file_and_the_answer_says_why(ready
     assert [ln.invoice_id for ln in out.lines] == ["ERP-110"]
     [held] = [x for x in out.left_out if x.invoice_id == "ERP-115"]
     assert "on hold" in held.why and "likely_duplicate" in held.why
-    assert "INV-0115" not in ready.objects[out.file_key].decode() and "<RmtInf><Ustrd>114</Ustrd>" not in ready.objects[out.file_key].decode()
+    assert "INV-0115" not in ready.objects[out.file_key].decode() and "<Ustrd>114 " not in ready.objects[out.file_key].decode()
 
 
 async def test_an_invoice_with_no_account_on_file_or_no_paying_account_for_its_currency_or_already_settled_or_unknown_is_left_out_with_the_reason(ready, monkeypatch):

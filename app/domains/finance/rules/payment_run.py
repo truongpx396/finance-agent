@@ -1,5 +1,8 @@
 """The payment run: which invoices go into a bank file, and the file itself (docs/TOOL_PATTERNS.md 198). Standard library only.
 
+The payment's remittance text is the invoice number and the run's own reference for the line (`<run>-<nnn>`): a statement keeps the remittance text, so the reference is what lets the bank's line be traced
+back to the run (`run_trace.py`, pattern 199). The vendor sees it beside its own invoice number.
+
 A payment run is the moment a hold either stops money or does not: a file that lists every open invoice pays a held one. This builds the file from the invoices a person named, each at what is still
 owed to the vendor's account on file, runs every line through the same screen a batch from anywhere else passes (`payment_screen.screen_batch`), and writes ONLY the lines that came out clean. A line that
 did not is left out with the sentence that says why, and nothing in the file is a guess: an account is the one the books hold, an amount is what the ledger says is owed, and a currency with no paying
@@ -228,7 +231,7 @@ def render_pain001(lines: Sequence[RunLine], *, payer_name: str, payers: Mapping
                 f"<CdtTrfTxInf><PmtId><EndToEndId>{ln.end_to_end_id}</EndToEndId></PmtId>"
                 f'<Amt><InstdAmt Ccy="{currency}">{_amount(ln.amount, currency)}</InstdAmt></Amt>'
                 f"<Cdtr><Nm>{_text(ln.payee)}</Nm></Cdtr><CdtrAcct><Id><IBAN>{ln.account}</IBAN></Id></CdtrAcct>"
-                f"<RmtInf><Ustrd>{_text(ln.invoice_number)}</Ustrd></RmtInf></CdtTrfTxInf>"
+                f"<RmtInf><Ustrd>{_text(f'{ln.invoice_number} {ln.end_to_end_id}')}</Ustrd></RmtInf></CdtTrfTxInf>"
             )
         out.append("</PmtInf>")
     out += ["</CstmrCdtTrfInitn>", "</Document>"]

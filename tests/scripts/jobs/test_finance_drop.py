@@ -16,6 +16,7 @@ from app.domains.finance.ports import (
     action_store,
     callback_store,
     ledger_store,
+    payment_run_store,
     payment_screen_store,
 )
 from app.mailbox.watch import SignInRefusedError
@@ -28,6 +29,7 @@ from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.callbacks import InMemoryCallbackStore
 from tests.fakes.documents import InMemoryObjectStore
 from tests.fakes.ledger import InMemoryLedgerStore
+from tests.fakes.payment_runs import InMemoryPaymentRunStore
 from tests.fakes.payment_screen import InMemoryPaymentScreenStore
 from tests.fakes.team_channel import RecordingTeamChannel
 
@@ -64,6 +66,7 @@ async def world(monkeypatch):
         ledger_store.overriding(InMemoryLedgerStore()),
         payment_screen_store.overriding(InMemoryPaymentScreenStore()),
         callback_store.overriding(InMemoryCallbackStore()),
+        payment_run_store.overriding(InMemoryPaymentRunStore()),
         action_store.overriding(InMemoryActionStore()),
         team_channel.overriding(channel),
         storage.object_store.overriding(files),
@@ -315,3 +318,28 @@ async def test_a_vendor_list_that_changes_a_phone_is_told_critical_by_count_and_
     [done] = [k for k in where(files, "done") if k.endswith("second.csv")]
     assert b"changed: Acme Corp, Inc. (phone)" in files.objects[done + ".txt"]
 
+
+
+async def test_a_statement_with_a_payment_to_a_vendor_that_no_run_asked_for_is_told_critical_by_count_with_the_line_named_only_beside_the_file(world):
+    """The money-out line is 480.00 EUR to GLOBEX GMBH: with that vendor in the books and no payment run, it left the bank outside the control."""
+    files, channel = world
+    await usecases.import_vendor_file("ecorp", "v.csv", b"Vendor,Company\nGlobex,Globex GmbH\n")
+    put(files, "statements", "german.sta", MT940)
+
+    _, starter = await run()
+
+    [notice] = channel.posted
+    assert notice["severity"] == "critical" and "1 payment(s) left the bank that no approved payment run asked for" in notice["message"]
+    assert "GLOBEX" not in notice["message"] and "480" not in notice["message"], "the count goes to the channel; the line is named beside the file"
+    [done] = [k for k in where(files, "done") if k.endswith("german.sta")]
+    assert b"outside any run: 20261130-0002" in files.objects[done + ".txt"] and b"GLOBEX GMBH" in files.objects[done + ".txt"]
+    assert len(starter.calls) == 1, "the bank check still starts: it is where the person is told what to do"
+
+
+async def test_a_statement_whose_money_out_is_to_people_who_are_not_vendors_is_told_as_before(world):
+    files, channel = world
+
+    put(files, "statements", "german.sta", MT940)
+    await run()
+
+    assert [n["severity"] for n in channel.posted] == ["info"] and "left the bank" not in channel.posted[0]["message"]

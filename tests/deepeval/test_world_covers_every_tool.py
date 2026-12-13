@@ -68,6 +68,7 @@ _ARGS: dict[str, dict] = {
     "release_hold": {"invoice_id": "ERP-115", "why": "the vendor confirmed by phone that it is a different invoice"},
     "record_callback": {"mail_id": "VB-1", "phone": "555-0100", "outcome": "confirmed", "note": "the vendor said it asked for the change"},
     "screen_payment_batch": {"batch_id": "0123456789ab"},
+    "trace_payments": {"start": "2026-11-01", "end": "2026-11-30"},
     "read_vendor_page": {"url": _URL},
     "prepare_payment_run": {"invoice_ids": ["ERP-110"], "due_by": None},
     "list_pending_actions": {},

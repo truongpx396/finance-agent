@@ -429,3 +429,10 @@ async def run(tenant: str, run_id: str) -> StoredRun | None:
     left = tuple(LeftOut(d["invoice_id"], d["invoice_number"], d["vendor"], Decimal(d["amount"]), d["currency"], d["why"]) for d in head[5])
     return StoredRun(head[0], head[1], head[2], head[3], head[4], lines, left)
 
+
+async def runs_between(tenant: str, first: date, last: date) -> list[StoredRun]:
+    async with get_connection() as conn:
+        cur = await conn.execute("SELECT id FROM fin_payment_runs WHERE tenant = %s AND execute_on BETWEEN %s AND %s ORDER BY execute_on, id", [tenant, first, last])
+        ids = [row[0] for row in await cur.fetchall()]
+    return [r for r in [await run(tenant, run_id) for run_id in ids] if r is not None]
+

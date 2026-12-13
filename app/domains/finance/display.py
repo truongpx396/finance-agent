@@ -22,6 +22,7 @@ TOOL_DISPLAY: dict[str, ToolDisplay] = {
     "list_exceptions": ToolDisplay("List the lines a person should look at", subject=_period),
     "find_duplicate_payments": ToolDisplay("Look for payments made twice", subject=_period),
     "vendor_position": ToolDisplay("Check one vendor's invoices", subject=about("vendor")),
+    "trace_payments": ToolDisplay("Trace the money out to the payment runs", subject=_period),
     "screen_payment_batch": ToolDisplay("Screen a payment batch before it goes to the bank", subject=about("batch_id")),
     "list_pending_actions": ToolDisplay("List the holds waiting for the payment run"),
     "read_vendor_page": ToolDisplay("Read a vendor's public page", describe=page_fetch, subject=site("url")),

@@ -50,7 +50,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def world(monkeypatch, minio_endpoint, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql", "47-finance-callbacks.sql", "48-finance-payment-runs.sql"):
         await reapply(appdata_url, script)
 
     @asynccontextmanager
