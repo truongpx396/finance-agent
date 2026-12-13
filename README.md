@@ -22,6 +22,31 @@ Deterministic code computes every figure, a model explains the exceptions, and a
 
 * * *
 
+## ▶️ Run the demo
+
+The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). What each part of the demo shows, and the problems planted in its data, are in [docs/DEMO.md](docs/DEMO.md).
+
+```bash
+# 1. The data and its problems. Needs only Python 3.13 and no services.
+pip install -r requirements.txt
+python -m scripts.tools.finance_sample      # unreadable rows, an invoice entered twice, 102 lines decided, 13 for a person
+
+# 2. Ask the agent. Needs Docker and a model (see Quickstart below).
+cp .env.example .env && make up
+make finance-load TENANT=ecorp
+AGENT_WORKER_DOMAINS=finance make agent-worker   # keep running, then in a second terminal:
+make web-build && make serve                     # http://localhost:8000, pick the finance agent
+
+# 3. A bank statement must foot, and a year of them is scored. Needs only Python 3.13.
+python -m scripts.tools.finance_statement --check scenarios/statements/german-mt940.sta   # foots, or says how far off it is
+make finance-year ARGS=--synthetic               # 24 statement files, 322 lines, scored against known answers
+
+# 4. The ERP's bills are read one row per bill and nothing is guessed. Needs only Python 3.13.
+make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-us.csv --format us --currency USD"   # 4 invoices, 1 credit note, 1 row it will not read, 3 left out
+```
+
+Ask: *Did we pay anyone twice between 2026-11-01 and 2026-11-30?* · *How is the reconciliation looking?* · *Hold the second copy of the invoice entered twice.*
+
 ## 🎯 What it is for
 
 At month end a finance team matches every line of the bank statement to an invoice in the ERP. Most lines clear on an exact rule; the rest (a payer who wrote `42` for `INV-0042`,
@@ -165,7 +190,7 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 | `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` · `43-finance-statements-and-periods.sql` · `44-finance-actions-lifecycle.sql` · `45-finance-payment-screen.sql` | The `fin_*` tables, the direction, account, kind and dates added to them, the bank statements and signed-off months, what an action records when it is released or carried out, and the vendor accounts and submitted batches the payment screen uses (re-runnable; `make appdata-migrate` applies them to an existing database) |
 | `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_period.py` · `finance_export.py` · `finance_screen.py` | The seeded month and its score · the loader (`make finance-load`) · a month's sign-off (`make finance-period`) · what the payment run reads (`make finance-export`) · the payment-batch screen and the vendor accounts it compares with (`make finance-screen`) |
 | `tests/core/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
-| `docs/FINANCE_CLOSE.md` · `docs/ORIGIN.md` | What is built and what is not · where this repository comes from |
+| `docs/FINANCE_CLOSE.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | What is built and what is not · the data by kind: where it comes from, how it is handled, where it goes · where this repository comes from |
 
 ## 🚧 Known gaps
 
