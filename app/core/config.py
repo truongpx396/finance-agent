@@ -563,6 +563,12 @@ class Settings(BillingSettings):
     # A callback for a hold on changed bank details must go to a number the vendor had on file BEFORE the email (docs/TOOL_PATTERNS.md 196). One added after the tenant's first load of vendors must also have been
     # on file this many days before the email: changing a vendor's phone and then its bank account is one attack in two steps. 0 trusts any number that was on file before the email.
     finance_callback_min_age_days: int = Field(default=7, ge=0)
+    # The payment run (docs/TOOL_PATTERNS.md 198): the name on the bank file, and the account each currency is paid FROM, `EUR=DE89370400440532013000:COBADEFFXXX,USD=GB82WEST12345698765432` (the BIC is optional).
+    # An operator's setting and never the model's: a run that named its own paying account would be a way to move money out of any account. Empty: no run is written.
+    finance_payer_name: str = ""
+    finance_payer_accounts: str = ""
+    # An invoice in a run prepared within this many days is not paid by another run: the first run is still waiting for the bank. After it, a run that never reached the bank no longer blocks the invoice.
+    finance_run_wait_days: int = Field(default=5, ge=1)
 
     # The finance-jobs container (scripts/jobs/finance_jobs.py): one loop that reads the drop folder, runs the mail watcher and starts the daily bank check, for the tenant `MAIL_WATCH_TENANT` names.
     finance_jobs_tick_seconds: int = Field(default=10, ge=1)  # how often the loop looks at the drop folder; a file waits at most this long

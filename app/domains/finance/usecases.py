@@ -38,6 +38,10 @@ from app.domains.finance.ledger_import import (
 from app.domains.finance.ledger_import import (
     check_invoice_file as check_invoice_file,
 )
+from app.domains.finance.payment_run import (
+    RunOutcome as RunOutcome,  # the payment run (pattern 198), published here with the other use cases
+)
+from app.domains.finance.payment_run import prepare_run as prepare_run
 from app.domains.finance.ports import (
     ContactImport,
     ImportResult,

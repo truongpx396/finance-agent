@@ -16,8 +16,10 @@ from app.domains.finance.ports import (
     LedgerInUseError,
     StatementRefusedError,
     StoredBatch,
+    StoredRun,
 )
 from app.domains.finance.rules.callback import Callback
+from app.domains.finance.rules.payment_run import LeftOut, RunLine
 from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
 from app.domains.finance.rules.reconciliation import (
     BankLine,
@@ -43,7 +45,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def ledger(monkeypatch, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql", "47-finance-callbacks.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql", "47-finance-callbacks.sql", "48-finance-payment-runs.sql"):
         await reapply(appdata_url, script)  # the cached container may predate them (46 brings an older shape up to date); twice is safe
 
     @asynccontextmanager
@@ -418,4 +420,35 @@ async def test_a_callback_lands_once_under_either_key_is_read_back_oldest_first_
     calls = await ledger.callbacks(tenant, "VB-1")
     assert [(c.id, c.called_by, c.confirmed, c.note) for c in calls] == [(first_id, "maya", True, "they said so"), (second_id, "lee", False, "")]
     assert await ledger.callbacks(other, "VB-1") == [] and await ledger.callbacks(tenant, "VB-2") == []
+
+
+def _stored_run(run_id: str, when: datetime, invoice: str = "ERP-1") -> StoredRun:
+    line = RunLine(1, invoice, "INV-0001", "acme", "Acme Corp", "DE89370400440532013000", Decimal("100.00"), "USD", f"{run_id}-001")
+    return StoredRun(run_id, "maya", when, date(2026, 12, 15), f"finance-drop/outbox/run-{run_id}.xml", (line,), (LeftOut("ERP-2", "INV-0002", "acme", Decimal("5.00"), "USD", "on hold"),))
+
+
+async def test_a_payment_run_is_kept_once_with_its_lines_read_back_whole_and_the_invoices_still_waiting_for_the_bank_are_found(ledger):
+    tenant, other = _tenant(), _tenant()
+    now = datetime.now(UTC)
+    run = _stored_run("abc123abc123", now)
+
+    first = await ledger.record_run(tenant, run)
+    again = await ledger.record_run(tenant, run)
+    old = await ledger.record_run(tenant, _stored_run("def456def456", now - timedelta(days=10), "ERP-7"))
+
+    assert (first, again, old) == (True, False, True)
+    assert await ledger.run(tenant, "abc123abc123") == run, "the lines, the account, the amount as a Decimal and what was left out come back whole"
+    assert await ledger.in_flight(tenant, now - timedelta(days=5)) == {"ERP-1": "abc123abc123"}, "the run from ten days ago is not waiting any more"
+    assert await ledger.in_flight(tenant, now - timedelta(days=30)) == {"ERP-1": "abc123abc123", "ERP-7": "def456def456"}
+    assert await ledger.run(other, "abc123abc123") is None and await ledger.in_flight(other, now - timedelta(days=30)) == {}
+
+
+async def test_a_run_cannot_have_a_line_with_no_account_or_a_non_positive_amount_or_point_at_a_run_that_does_not_exist(ledger, appdata_url):
+    tenant = _tenant()
+    await ledger.record_run(tenant, _stored_run("abc123abc123", datetime.now(UTC)))
+    insert = "INSERT INTO fin_payment_run_lines (tenant, run_id, n, invoice_id, invoice_number, vendor, payee, account, amount, currency, end_to_end_id) VALUES (%s, %s, 2, 'E', 'N', 'v', 'p', %s, %s, 'USD', 'x')"
+    for run_id, account, amount, error in (("abc123abc123", "", 5, pg_errors.CheckViolation), ("abc123abc123", "DE89", 0, pg_errors.CheckViolation), ("nonexistent00", "DE89", 5, pg_errors.ForeignKeyViolation)):
+        async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+            with pytest.raises(error):
+                await conn.execute(insert, [tenant, run_id, account, amount])
 

@@ -86,6 +86,7 @@
     { "text": "I phoned Umbrella Logistics on 555-0100 about their email VB-1 and they confirmed the new bank details. Record the callback.", "tools": ["record_callback"] },
     { "text": "Umbrella Logistics emailed (VB-1) asking to be paid on new bank details. Look into it before we hold anything.", "subagents": ["vendor-change-investigator"], "tools": ["run_subagent"] },
     { "text": "Bank line B0093 could not be placed (2026-11-01 to 2026-11-30). Find out what might explain it.", "subagents": ["exception-investigator"], "tools": ["run_subagent"] },
+    { "text": "Prepare the payment run for invoices ERP-110 and ERP-115.", "tools": ["prepare_payment_run"] },
     { "text": "What does our payment policy say about confirming a change of a vendor's bank details?", "tools": ["search_docs"] },
     { "text": "Search the web for Umbrella Logistics's published contact page.", "tools": ["web_search"] },
     { "text": "Read https://umbrella-logistics.example/contact and tell me which phone number it publishes.", "tools": ["read_vendor_page"] },

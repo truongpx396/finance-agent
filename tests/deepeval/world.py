@@ -37,6 +37,7 @@ from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.callbacks import InMemoryCallbackStore
 from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.mail import InMemoryMailStore
+from tests.fakes.payment_runs import InMemoryPaymentRunStore
 from tests.fakes.payment_screen import InMemoryPaymentScreenStore
 from tests.fakes.sessions import InMemorySessionStore
 
@@ -401,6 +402,7 @@ class World:
         self.ledger = InMemoryLedgerStore.seeded(TENANT)  # the finance agent's bank lines and invoices: the seeded month, with the answers known
         self.actions = InMemoryActionStore()  # the matches and holds a case records; none until it does
         self.accounts = InMemoryPaymentScreenStore()  # the accounts and batches a payment-screen case reads; none until a case keeps one
+        self.runs = InMemoryPaymentRunStore()  # the bank files a payment-run case prepared; none until a case asks
         self.callbacks = InMemoryCallbackStore()  # the vendors' phones and the calls a bank-change case reads; none until a case loads them
 
     def ports(self) -> dict[Slot[Any], object]:
@@ -416,6 +418,7 @@ class World:
             finance_ports.action_store: self.actions,
             finance_ports.payment_screen_store: self.accounts,
             finance_ports.callback_store: self.callbacks,
+            finance_ports.payment_run_store: self.runs,
             web.web_search: _WebSearch(self),
             web.page_renderer: _Pages(self),
             notify.team_channel: _Channel(self),

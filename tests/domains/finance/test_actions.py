@@ -19,10 +19,10 @@ from tests.domains.finance.conftest import CONFIG
 CTX = {"tenant": "ecorp", "principal": "controller", "claims": {}}
 
 
-def test_the_three_writes_are_mutating_and_not_auto_approvable():
-    assert ACTION_TOOL_CAPABILITIES == {"hold_payment": "mutating", "release_hold": "mutating", "record_callback": "mutating", "list_pending_actions": "read_only"}
+def test_the_four_writes_are_mutating_and_not_auto_approvable():
+    assert ACTION_TOOL_CAPABILITIES == {"hold_payment": "mutating", "release_hold": "mutating", "record_callback": "mutating", "prepare_payment_run": "mutating", "list_pending_actions": "read_only"}
     assert {t.name for t in ACTION_TOOLS} == set(ACTION_TOOL_CAPABILITIES)
-    assert {"hold_payment", "release_hold", "record_callback"} <= set(FINANCE_MANIFEST.allowed_tools)
+    assert {"hold_payment", "release_hold", "record_callback", "prepare_payment_run"} <= set(FINANCE_MANIFEST.allowed_tools)
     assert "post_match" not in FINANCE_MANIFEST.allowed_tools, "the books record a match when it is made there; a second record added nothing"
     assert FINANCE_DOMAIN_PLUGIN.tool_capabilities()["release_hold"] == "mutating"
     assert FINANCE_DOMAIN_PLUGIN.tool_capabilities()["hold_payment"] == "mutating"

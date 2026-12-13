@@ -8,6 +8,7 @@ from app.domains.finance.ports import (
     action_store,
     callback_store,
     ledger_store,
+    payment_run_store,
     payment_screen_store,
 )
 from app.domains.finance.usecases import load_ledger
@@ -15,8 +16,10 @@ from app.ports.outbound.mail import mail_store
 from scripts.tools.finance_load import load
 from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.callbacks import InMemoryCallbackStore
+from tests.fakes.documents import InMemoryObjectStore
 from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.mail import InMemoryMailStore
+from tests.fakes.payment_runs import InMemoryPaymentRunStore
 from tests.fakes.payment_screen import InMemoryPaymentScreenStore
 
 CONFIG = {"configurable": {"ctx": {"tenant": "ecorp", "principal": "controller", "claims": {}}}}
@@ -75,6 +78,23 @@ async def phoned(ledger, mailbox, callbacks):
 async def confirm_by_phone(by: str = "maya", mail: str = "VB-1", phone: str = "555-0100", *, confirmed: bool = True, call: str = "tc-callback"):
     """A person's recorded phone call, through the use case (the tool is a thin wrapper over it)."""
     return await usecases.record_callback("ecorp", by, mail, phone, "the vendor said so", call, confirmed=confirmed)
+
+
+@pytest.fixture
+def runs():
+    fake = InMemoryPaymentRunStore()
+    with payment_run_store.overriding(fake):
+        yield fake
+
+
+@pytest.fixture
+def outbox():
+    """The object store the bank file is put in, in memory."""
+    from app.ports.outbound import storage
+
+    fake = InMemoryObjectStore()
+    with storage.object_store.overriding(fake):
+        yield fake
 
 
 @pytest.fixture

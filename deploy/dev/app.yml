@@ -70,6 +70,9 @@ x-app-env: &app-env
   # The finance agent's limits (docs/FINANCE_CLOSE.md). A container does not read `.env`: before these lines a value set there reached host processes only.
   FINANCE_MAX_HOLDS_PER_DAY: ${FINANCE_MAX_HOLDS_PER_DAY:-25}
   FINANCE_CALLBACK_MIN_AGE_DAYS: ${FINANCE_CALLBACK_MIN_AGE_DAYS:-7}
+  FINANCE_PAYER_NAME: ${FINANCE_PAYER_NAME:-}
+  FINANCE_PAYER_ACCOUNTS: ${FINANCE_PAYER_ACCOUNTS:-}
+  FINANCE_RUN_WAIT_DAYS: ${FINANCE_RUN_WAIT_DAYS:-5}
   # Turn hints (specs/035, docs/RUNTIME_PATTERNS.md 168): off until the operator turns them on. A container does not read `.env`: before these lines HINTS_ENABLED=true there
   # left GET /chat/events a 404 and the page polling.
   HINTS_ENABLED: ${HINTS_ENABLED:-false}

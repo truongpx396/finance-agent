@@ -36,6 +36,7 @@ from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.mail import InMemoryMailStore, ScriptedMailSource
 from tests.fakes.ml import ConstantScorer, NoAnswerClassifier
 from tests.fakes.notices import InMemoryNoticeStore
+from tests.fakes.payment_runs import InMemoryPaymentRunStore
 from tests.fakes.payment_screen import InMemoryPaymentScreenStore
 from tests.fakes.sessions import InMemoryCheckpointing, InMemorySessionStore
 from tests.fakes.trails import InMemoryAnswerTrailStore
@@ -64,6 +65,7 @@ FAKES = [
     (finance_ports.action_store, InMemoryActionStore),
     (finance_ports.payment_screen_store, InMemoryPaymentScreenStore),
     (finance_ports.callback_store, InMemoryCallbackStore),
+    (finance_ports.payment_run_store, InMemoryPaymentRunStore),
 ]
 
 

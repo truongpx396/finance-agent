@@ -186,3 +186,28 @@ def test_the_digest_covers_exactly_what_the_batch_asks_the_bank_to_do():
     assert batch_digest(a) != batch_digest([line(amount="1000.01"), a[1]])
     assert batch_digest(a) != batch_digest([a[1], a[0]]), "the order is part of the file"
     assert len(batch_digest(a)) == 12
+
+
+TWINS = [Invoice("ERP-14", "acme", "INV-0114", Decimal("1180.00"), "USD"), Invoice("ERP-15", "acme", "114", Decimal("1180.00"), "USD")]
+
+
+def test_a_line_that_carries_the_erps_id_is_the_invoice_with_that_id_even_when_two_bills_share_a_number():
+    """The payment run built lines that named an invoice by its number, and the seeded month has the same bill entered twice (`INV-0114` and `114`): the line for the held copy was taken for the
+    original, which is not held, and went into the bank file. A line from the run now carries the ERP's id and the screen uses it."""
+    holds = {"ERP-15": Hold("likely_duplicate", None)}
+    by_number = BatchLine(1, "Acme Corp", GOOD_IBAN, Decimal("1180.00"), "USD", "114", "114")
+    by_id = BatchLine(1, "Acme Corp", GOOD_IBAN, Decimal("1180.00"), "USD", "114", "114", "ERP-15")
+
+    taken_for_the_other = screen_batch([by_number], [], VENDORS, TWINS, {}, holds, KNOWN)
+    named = screen_batch([by_id], [], VENDORS, TWINS, {}, holds, KNOWN)
+
+    assert Finding.HELD not in {f for f, _ in taken_for_the_other.lines[0].findings}, "by number alone the held copy cannot be told from the original: that is the flaw"
+    assert named.lines[0].invoice_ids == ("ERP-15",) and Finding.HELD in {f for f, _ in named.lines[0].findings} and named.lines[0].status is Status.BLOCKED
+
+
+def test_an_id_the_books_do_not_have_or_that_belongs_to_another_vendor_is_flagged_not_trusted():
+    unknown = screen_batch([BatchLine(1, "Acme Corp", GOOD_IBAN, Decimal("5.00"), "USD", "x", "x", "ERP-404")], [], VENDORS, TWINS, {}, {}, KNOWN)
+    other = screen_batch([BatchLine(1, "Globex GmbH", OTHER_IBAN, Decimal("1180.00"), "USD", "114", "114", "ERP-15")], [], VENDORS, TWINS, {}, {}, KNOWN)
+
+    assert Finding.UNKNOWN_INVOICE in {f for f, _ in unknown.lines[0].findings} and not unknown.safe
+    assert Finding.NOT_THIS_VENDORS in {f for f, _ in other.lines[0].findings} and not other.safe
