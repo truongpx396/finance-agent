@@ -68,6 +68,7 @@ _ARGS: dict[str, dict] = {
     "release_hold": {"invoice_id": "ERP-115", "why": "the vendor confirmed by phone that it is a different invoice"},
     "record_callback": {"mail_id": "VB-1", "phone": "555-0100", "outcome": "confirmed", "note": "the vendor said it asked for the change"},
     "screen_payment_batch": {"batch_id": "0123456789ab"},
+    "read_vendor_page": {"url": _URL},
     "list_pending_actions": {},
 }
 _PER_DOMAIN: dict[str, dict[str, dict]] = {
@@ -76,7 +77,7 @@ _PER_DOMAIN: dict[str, dict[str, dict]] = {
     "support-public": {"use_skill": {"name": "public-support-help"}},
     "ops": {"use_skill": {"name": "shift-handover"}, "run_subagent": {"subagent_name": "metrics-researcher", "task": "t"}},
     "sales": {"use_skill": {"name": "deal-economics"}, "run_subagent": {"subagent_name": "lead-researcher", "task": "t"}},
-    "finance": {"use_skill": {"name": "daily-bank-check"}},
+    "finance": {"use_skill": {"name": "daily-bank-check"}, "run_subagent": {"subagent_name": "vendor-change-investigator", "task": "t"}},
 }
 
 

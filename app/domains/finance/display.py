@@ -3,7 +3,8 @@
 from collections.abc import Mapping
 from typing import Any
 
-from app.agent.tools.display import about, arg, matched
+from app.agent.tools.display import about, arg, matched, site
+from app.domains.shared.display import page_fetch
 from app.ports.outbound.domains import Effect, ToolDisplay
 
 _QUEUE = "Pending actions (the books and the payment run read them)"
@@ -23,6 +24,7 @@ TOOL_DISPLAY: dict[str, ToolDisplay] = {
     "vendor_position": ToolDisplay("Check one vendor's invoices", subject=about("vendor")),
     "screen_payment_batch": ToolDisplay("Screen a payment batch before it goes to the bank", subject=about("batch_id")),
     "list_pending_actions": ToolDisplay("List the holds waiting for the payment run"),
+    "read_vendor_page": ToolDisplay("Read a vendor's public page", describe=page_fetch, subject=site("url")),
     "hold_payment": ToolDisplay(
         "Hold an invoice's payment",
         describe=lambda args: Effect(

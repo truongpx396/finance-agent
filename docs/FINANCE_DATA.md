@@ -10,7 +10,7 @@ State of the code on 2026-12-13, with the statement-file readers of pattern 191 
 - **The books are not the agent's.** The agent reads the ledger and can write exactly two things: a hold on an invoice's payment, and the lifting of one. Both wait for a person's approval. It cannot pay, post to the ERP, change where a vendor is paid, or contact anyone.
 - **A bank file goes in only if it adds up.** Opening balance plus the lines must equal the closing balance to the cent, or the whole file is refused and nothing is stored.
 - **Every figure is computed by code, on demand, and never stored.** Matches, totals and verdicts are recomputed from the ledger each time they are asked for, so none can go stale or disagree with the rows.
-- **What leaves:** the text the model needs to answer (to the model provider), traces of that, short notices (counts, line numbers, codes), and one CSV a person pulls (the holds). Nothing goes to a bank, an ERP or a vendor.
+- **What leaves:** the text the model needs to answer (to the model provider), traces of that, short notices (counts, line numbers, codes), and one CSV a person pulls (the holds). A search query or a page address goes out only after a person approved it. Nothing goes to a bank, an ERP or a vendor.
 
 ## The map
 
@@ -171,11 +171,12 @@ Every table carries `tenant`, and every statement names it. The tenant comes fro
 
 | To | What | Notes |
 |---|---|---|
-| **The model provider** | The person's message, the system prompt and each tool's result: period figures per currency, up to 25 listed lines with their memo and counterparty, vendor positions, up to 60 payments of a screened batch (payee, reference, account), an email's stored text, the vendor's phone numbers beside a bank-details hold | In the dev stack the `chat` alias is a hosted model reached through the LiteLLM proxy; a local model is opt-in. **Raw statement and batch files never go to the model.** Text from a bank, a file or an email is wrapped as untrusted data. Which provider, under what terms, or a local model, is a decision for a customer with real data, and the repository does not make it |
+| **The model provider** | The person's message, the system prompt and each tool's result: period figures per currency, up to 25 listed lines with their memo and counterparty, vendor positions, up to 60 payments of a screened batch (payee, reference, account), an email's stored text, the vendor's phone numbers beside a bank-details hold, passages of the firm's own documents, and what an investigator reported | In the dev stack the `chat` alias is a hosted model reached through the LiteLLM proxy; a local model is opt-in. **Raw statement and batch files never go to the model.** Text from a bank, a file or an email is wrapped as untrusted data. Which provider, under what terms, or a local model, is a decision for a customer with real data, and the repository does not make it |
 | **Traces** | What the model saw and answered (Langfuse, in the stack), and a usage record per model call (cost) | Tool results are scrubbed of credential shapes only, not of names, amounts or account numbers (pattern 32). Deleting a conversation does not delete its trace |
 | **The team's channel** | Slack (through the tenant's connectors) and a notice in the web client | A screened batch names line numbers and finding codes, never a payee or an account. A mail digest carries counts, flags, a reference and a cleaned sender domain, never a subject or body |
 | **The payment run** | `make finance-export ARGS="holds --tenant T"`: invoice id and number, vendor, amount, currency, reason, evidence, who proposed it, when | A person runs it. Text cells are written so a spreadsheet cannot run them as formulas. **Nothing reads this file automatically yet** |
 | **The approver** | A card saying in words what a hold or a release would do | On the web, Telegram or Slack |
+| **A search service and a vendor's own website** | A search query, or the address of a page, after a person approved it | `web_search` and `read_vendor_page`: the person sees what is sent. The site sees the request. Nothing from the ledger is in either |
 | **A bank, the ERP, a vendor** | Nothing | No tool pays, posts or sends |
 
 ## When, and how often

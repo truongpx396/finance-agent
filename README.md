@@ -63,8 +63,8 @@ books ─► screen the payment run ─► (a person approves) ─► bank state
 
 | | |
 |---|---|
-| **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own · a bank-change hold lifted only after a recorded callback by a second person · the number check · tests for each |
-| **Next** | Investigation by subagents with document and web search · the bank file written with only safe payments · every payment out traced back to an approved run |
+| **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own · a bank-change hold lifted only after a recorded callback by a second person · investigators (subagents) that read the firm's own documents, with a web search behind a person · the number check · tests for each |
+| **Next** | The bank file written with only safe payments · every payment out traced back to an approved run |
 | **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
 
 What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
