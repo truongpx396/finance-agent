@@ -14,8 +14,10 @@ from app.domains.finance.ports import (
     PendingAction,
     StatementRefusedError,
     StoredBatch,
+    StoredRun,
 )
 from app.domains.finance.rules.callback import Callback, Contact
+from app.domains.finance.rules.payment_run import LeftOut, RunLine
 from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
 from app.domains.finance.rules.reconciliation import (
     BankLine,
@@ -381,4 +383,49 @@ async def callbacks(tenant: str, mail_id: str) -> list[Callback]:
     async with get_connection() as conn:
         cur = await conn.execute(sql, [tenant, mail_id])
         return [Callback(phone, by, at, confirmed, note, int(row_id)) for phone, by, at, confirmed, note, row_id in await cur.fetchall()]
+
+
+def _left_json(left: LeftOut) -> dict[str, str]:
+    return {"invoice_id": left.invoice_id, "invoice_number": left.invoice_number, "vendor": left.vendor, "amount": str(left.amount), "currency": left.currency, "why": left.why}
+
+
+async def record_run(tenant: str, run: StoredRun) -> bool:
+    """One transaction: the header and every line, or none. The same digest is the same run, so a repeat inserts nothing and returns False."""
+    async with get_connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO fin_payment_runs (tenant, id, prepared_by, prepared_at, execute_on, file_key, left_out) VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb) ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
+            [tenant, run.id, run.prepared_by, run.prepared_at, run.execute_on, run.file_key, json.dumps([_left_json(x) for x in run.left_out])],
+        )
+        if await cur.fetchone() is None:
+            return False
+        for ln in run.lines:
+            await conn.execute(
+                "INSERT INTO fin_payment_run_lines (tenant, run_id, n, invoice_id, invoice_number, vendor, payee, account, amount, currency, end_to_end_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [tenant, run.id, ln.n, ln.invoice_id, ln.invoice_number, ln.vendor, ln.payee, ln.account, ln.amount, ln.currency, ln.end_to_end_id],
+            )
+    return True
+
+
+async def in_flight(tenant: str, since: datetime) -> dict[str, str]:
+    sql = (
+        "SELECT l.invoice_id, r.id FROM fin_payment_run_lines l JOIN fin_payment_runs r ON r.tenant = l.tenant AND r.id = l.run_id "
+        "WHERE l.tenant = %s AND r.prepared_at >= %s ORDER BY r.prepared_at, l.invoice_id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, since])
+        return dict(await cur.fetchall())
+
+
+async def run(tenant: str, run_id: str) -> StoredRun | None:
+    async with get_connection() as conn:
+        cur = await conn.execute("SELECT id, prepared_by, prepared_at, execute_on, file_key, left_out FROM fin_payment_runs WHERE tenant = %s AND id = %s", [tenant, run_id])
+        head = await cur.fetchone()
+        if head is None:
+            return None
+        cur = await conn.execute(
+            "SELECT n, invoice_id, invoice_number, vendor, payee, account, amount, currency, end_to_end_id FROM fin_payment_run_lines WHERE tenant = %s AND run_id = %s ORDER BY n", [tenant, run_id]
+        )
+        lines = tuple(RunLine(n, inv, num, vendor, payee, account, Decimal(amount), currency, e2e) for n, inv, num, vendor, payee, account, amount, currency, e2e in await cur.fetchall())
+    left = tuple(LeftOut(d["invoice_id"], d["invoice_number"], d["vendor"], Decimal(d["amount"]), d["currency"], d["why"]) for d in head[5])
+    return StoredRun(head[0], head[1], head[2], head[3], head[4], lines, left)
 

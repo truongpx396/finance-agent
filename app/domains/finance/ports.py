@@ -12,6 +12,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from app.domains.finance.rules.callback import Callback, Contact
+from app.domains.finance.rules.payment_run import LeftOut, RunLine
 from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
 from app.domains.finance.rules.reconciliation import BankLine, Invoice
 from app.domains.finance.rules.statements import Statement
@@ -210,4 +211,32 @@ class CallbackStore(Protocol):
 
 
 callback_store: Slot[CallbackStore] = Slot("callback_store", CallbackStore)
+
+
+@dataclass(frozen=True)
+class StoredRun:
+    id: str  # the digest of the payments in the file (`payment_run.run_id`)
+    prepared_by: str
+    prepared_at: datetime
+    execute_on: date
+    file_key: str  # where the bank file was put in the object store
+    lines: tuple[RunLine, ...]
+    left_out: tuple[LeftOut, ...]
+
+
+class PaymentRunStore(Protocol):
+    """The bank files the module prepared and what each pays (postgres-init/48-finance-payment-runs.sql, docs/TOOL_PATTERNS.md 198). Written only by `prepare_run`, after a person approved the tool."""
+
+    async def record_run(self, tenant: str, run: StoredRun) -> bool:
+        """Keeps a run under its digest; the same set of payments is the same row. True when it was new."""
+        ...
+
+    async def in_flight(self, tenant: str, since: datetime) -> dict[str, str]:
+        """`invoice id -> the run` for every invoice in a run prepared at or after `since`: what is still waiting for the bank."""
+        ...
+
+    async def run(self, tenant: str, run_id: str) -> StoredRun | None: ...
+
+
+payment_run_store: Slot[PaymentRunStore] = Slot("payment_run_store", PaymentRunStore)
 

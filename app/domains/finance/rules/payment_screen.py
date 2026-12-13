@@ -73,6 +73,7 @@ class BatchLine:
     currency: str
     reference: str  # the remittance text the payee will see
     invoice: str = ""  # an invoice number the file gave in its own field, when it has one
+    invoice_id: str = ""  # the ERP's own id, for a line the payment run built: unlike a number it names one invoice (two bills may share a number, as a bill entered twice does)
 
 
 @dataclass(frozen=True)
@@ -178,6 +179,7 @@ def screen_batch(
     """One verdict per line, in file order. `owed` is `invoice id -> (settled | partial | open, still owed)` as the reconciliation left it and `holds` the open holds by invoice id.
     A line the rules cannot judge is `review`, never `clean`: nothing here guesses that a payment is fine."""
     by_key = invoices_by_key(invoices)
+    by_id = {i.id: i for i in invoices}
     seen_invoice: dict[str, int] = {}
     seen_payment: dict[tuple[str, str, Decimal, str], int] = {}
     verdicts: list[LineVerdict] = []
@@ -195,7 +197,15 @@ def screen_batch(
         if not refs and (bare := invoice_ref(line.invoice)):
             refs = [bare]
         found: list[Invoice] = []
-        if not refs:
+        if line.invoice_id:  # the run's own line: the invoice is the one with this id, whatever its number is shared with
+            given = by_id.get(line.invoice_id)
+            if given is None:
+                findings.append((Finding.UNKNOWN_INVOICE, f"invoice {line.invoice_id} is not in the books"))
+            elif vendor is not None and given.vendor != vendor:
+                findings.append((Finding.NOT_THIS_VENDORS, f"invoice {given.number} belongs to {given.vendor}, not to {vendor}"))
+            else:
+                found = [given]
+        elif not refs:
             findings.append((Finding.NO_INVOICE, "the line names no invoice, so nothing says what it pays: a person says what it is for"))
         elif vendor is not None:
             for ref in refs:

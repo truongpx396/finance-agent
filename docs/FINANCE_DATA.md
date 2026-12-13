@@ -176,6 +176,7 @@ Every table carries `tenant`, and every statement names it. The tenant comes fro
 | **The team's channel** | Slack (through the tenant's connectors) and a notice in the web client | A screened batch names line numbers and finding codes, never a payee or an account. A mail digest carries counts, flags, a reference and a cleaned sender domain, never a subject or body |
 | **The payment run** | `make finance-export ARGS="holds --tenant T"`: invoice id and number, vendor, amount, currency, reason, evidence, who proposed it, when | A person runs it. Text cells are written so a spreadsheet cannot run them as formulas. **Nothing reads this file automatically yet** |
 | **The approver** | A card saying in words what a hold or a release would do | On the web, Telegram or Slack |
+| **The object store's outbox** | The bank file of a payment run: each payee's name and account, the amount and the invoice number | A person downloads it (the MinIO console) and uploads it in the bank's portal. Nothing sends it |
 | **A search service and a vendor's own website** | A search query, or the address of a page, after a person approved it | `web_search` and `read_vendor_page`: the person sees what is sent. The site sees the request. Nothing from the ledger is in either |
 | **A bank, the ERP, a vendor** | Nothing | No tool pays, posts or sends |
 

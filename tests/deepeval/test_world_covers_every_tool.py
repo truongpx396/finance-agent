@@ -69,6 +69,7 @@ _ARGS: dict[str, dict] = {
     "record_callback": {"mail_id": "VB-1", "phone": "555-0100", "outcome": "confirmed", "note": "the vendor said it asked for the change"},
     "screen_payment_batch": {"batch_id": "0123456789ab"},
     "read_vendor_page": {"url": _URL},
+    "prepare_payment_run": {"invoice_ids": ["ERP-110"], "due_by": None},
     "list_pending_actions": {},
 }
 _PER_DOMAIN: dict[str, dict[str, dict]] = {

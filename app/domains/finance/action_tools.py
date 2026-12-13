@@ -1,11 +1,12 @@
-"""The finance domain's three writes and the read of them: `hold_payment`, `release_hold`, `record_callback`, `list_pending_actions` (docs/FINANCE_CLOSE.md).
+"""The finance domain's four writes and the read of them: `hold_payment`, `release_hold`, `record_callback`, `prepare_payment_run`, `list_pending_actions` (docs/FINANCE_CLOSE.md).
 
-Each only RECORDS a decision (a hold or a phone call, in `fin_pending_actions` and `fin_callbacks`); nothing here moves money, posts to the ERP or tells a vendor anything. Each is `mutating`, so the graph pauses for an
+Each only RECORDS a decision (a hold, a phone call, a bank file prepared, in `fin_pending_actions`, `fin_callbacks` and `fin_payment_runs`); nothing here moves money, posts to the ERP or tells a vendor anything. Each is `mutating`, so the graph pauses for an
 approver of the domain before it runs (Principle II), and neither is `auto_approvable`: a hold is read back by the payment run, which is not "read only by a call that asks for it"
 (pattern 134). What the model supplies is an invoice id and, for a release, one sentence; whether the rules support a duplicate hold, what backs a bank-details hold (the vendor's email,
 by reference) and the amount are re-derived or checked in `usecases.py`, so a model that names an invoice the rules never doubted gets a refusal, not a row. A cron or other
 unattended job calls the use cases directly, never these tools. (`post_match` was dropped: the books record a match when it is made there, so a second record added nothing.)
 """
+from datetime import date
 from enum import StrEnum
 from typing import Annotated
 
@@ -17,6 +18,7 @@ from app.core.security import SecurityCtx
 from app.core.tool_idempotency import idempotent
 from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
 from app.core.tool_schema import ToolArgs
+from app.core.untrusted import frame_untrusted
 from app.domains.finance import usecases
 from app.domains.finance.tools import MAX_LISTED, ctx_or_refuse, money
 
@@ -65,6 +67,26 @@ class RecordCallbackArgs(BaseModel):
     def _not_blank(cls, v: str) -> str:
         if not v.strip():
             raise ValueError("must not be empty")
+        return v.strip()
+
+
+class PrepareRunArgs(ToolArgs):
+    invoice_ids: list[str] | None = Field(
+        ...,
+        description="The ERP invoice ids to pay, exactly as a tool printed them, at most 100. Pass null to pay every open bill due on or before `due_by` instead.",
+    )
+    due_by: str | None = Field(..., description="With no invoice ids: the day, YYYY-MM-DD, as the person gave it. Every open bill due on or before it is asked for. Pass null when invoice ids are given.")
+    tool_call_id: Annotated[str, InjectedToolCallId]
+
+    @field_validator("due_by")
+    @classmethod
+    def _a_day(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        try:
+            date.fromisoformat(v.strip())
+        except ValueError:
+            raise ValueError("must be a day written YYYY-MM-DD, or null") from None
         return v.strip()
 
 
@@ -183,6 +205,43 @@ async def record_callback(
     )
 
 
+async def _prepare_payment_run_impl(invoice_ids: list[str] | None, due_by: str | None, ctx: SecurityCtx) -> str:
+    out = await usecases.prepare_run(ctx["tenant"], ctx["principal"], invoice_ids or [], date.fromisoformat(due_by) if due_by else None)
+    if out.status == "refused":
+        return f"Not prepared: {out.why}"
+    left = [f"- {x.invoice_number or x.invoice_id} ({x.vendor or 'unknown vendor'}) {money(x.amount, x.currency) if x.currency else ''}: {x.why}" for x in out.left_out[:MAX_LISTED]]
+    more = f"\n(+{len(out.left_out) - MAX_LISTED} more not shown)" if len(out.left_out) > MAX_LISTED else ""
+    left_text = f"\nLeft out ({len(out.left_out)}), each for the reason given:\n" + frame_untrusted("\n".join(left)) + more if out.left_out else ""
+    if out.status == "nothing_to_pay":
+        return f"{out.why}{left_text}\nNothing was paid, posted or sent."
+    pays = ", ".join(money(amount, currency) for currency, amount in out.totals.items())
+    said = "Already prepared" if out.status == "already_prepared" else "Prepared"
+    return (
+        f"{said} payment run {out.run_id}: {len(out.lines)} payment(s), {pays}, asking the bank to execute on {out.execute_on}. The file is {out.file_key} in the drop folder's outbox: a person uploads it in the "
+        f"bank's portal and the client's authorised signatory approves it there. It holds only payments the screen found clean; a held invoice is never in it.{left_text}\nNothing was paid, posted or sent."
+    )
+
+
+@tool(args_schema=PrepareRunArgs)
+async def prepare_payment_run(
+    config: RunnableConfig, tool_call_id: Annotated[str, InjectedToolCallId], invoice_ids: list[str] | None = None, due_by: str | None = None
+) -> str:
+    """Write the bank file for a payment run: the invoices a person named (or every open bill due on or before a day), each at what is still owed to the vendor's account on file, with ONLY the payments
+    the screen finds clean. A held invoice, one already paid, one already in a run still waiting for the bank, one with no account on file and one whose account the books do not hold are left out, each with
+    the reason. Only when a person asked for a run: the amounts, the accounts and the account the money leaves from are the books' and an operator's, never yours. It pays nothing: a person uploads the file and
+    the client's signatory approves it in the bank. A person approves each call."""
+    ctx = ctx_or_refuse(config, "prepare_payment_run")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await idempotent(
+        tool_call_id=tool_call_id,
+        ctx=ctx,
+        config=config,
+        tool_name="prepare_payment_run",
+        fn=lambda: arun_with_timeout(_prepare_payment_run_impl, invoice_ids, due_by, ctx),
+    )
+
+
 async def _list_pending_impl(ctx: SecurityCtx) -> str:
     rows = await usecases.open_actions(ctx["tenant"], None)
     if not rows:
@@ -207,6 +266,6 @@ async def list_pending_actions(config: RunnableConfig) -> str:
     return await arun_with_timeout(_list_pending_impl, ctx)
 
 
-ACTION_TOOLS = [hold_payment, release_hold, record_callback, list_pending_actions]
+ACTION_TOOLS = [hold_payment, release_hold, record_callback, prepare_payment_run, list_pending_actions]
 
-ACTION_TOOL_CAPABILITIES = {"hold_payment": "mutating", "release_hold": "mutating", "record_callback": "mutating", "list_pending_actions": "read_only"}
+ACTION_TOOL_CAPABILITIES = {"hold_payment": "mutating", "release_hold": "mutating", "record_callback": "mutating", "prepare_payment_run": "mutating", "list_pending_actions": "read_only"}

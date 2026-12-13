@@ -57,6 +57,23 @@ TOOL_DISPLAY: dict[str, ToolDisplay] = {
             r"\bcallback\s+(?:was\s+|has been\s+)?(?:recorded|logged)\b",
         ),
     ),
+    "prepare_payment_run": ToolDisplay(
+        "Prepare a payment run's bank file",
+        describe=lambda args: Effect(
+            "Writes a bank file for "
+            + (f"invoices {', '.join(str(i) for i in args['invoice_ids'])}" if args.get("invoice_ids") else f"every open bill due on or before {arg(args, 'due_by')}")
+            + ", with only the payments the screen finds clean. Nothing is paid: a person uploads the file and the client's signatory approves it in the bank.",
+            target="The drop folder's outbox, and the record of the run",
+            visible_to=_TEAM,
+            fields=(("Invoices", ", ".join(str(i) for i in args["invoice_ids"]) if args.get("invoice_ids") else "every open bill due by the day"), ("Due by", arg(args, "due_by"))),
+        ),
+        summarize=matched(r"^(?:Already prepared|Prepared) payment run (\w+): (\d+) payment", "Payment run {} prepared"),
+        subject=lambda args: ", ".join(str(i) for i in args["invoice_ids"][:3]) if args.get("invoice_ids") else (f"due by {args['due_by']}" if args.get("due_by") else None),
+        claims=(
+            r"\b(?:prepared|written|created)\s+(?:the\s+|a\s+)?(?:payment run|bank file)\b",
+            r"\b(?:payment run|bank file)\s+(?:was\s+|has been\s+)?(?:prepared|written|created)\b",
+        ),
+    ),
     "release_hold": ToolDisplay(
         "Lift an invoice's payment hold",
         describe=lambda args: Effect(

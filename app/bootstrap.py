@@ -154,6 +154,7 @@ def adapters() -> dict[Slot[Any], object]:
         finance_ports.action_store: finance_store,
         finance_ports.payment_screen_store: finance_store,
         finance_ports.callback_store: finance_store,
+        finance_ports.payment_run_store: finance_store,
         ops_ports.incident_store: ops_store,
         ops_ports.metrics_reader: ops_metrics_client.PrometheusMetricsReader(),
         ecorp_ports.knowledge_base: ecorp_store,
