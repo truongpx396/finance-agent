@@ -25,7 +25,7 @@ from app.adapters.inbound.channels.door import make_http_client
 from app.core import metrics
 from app.core.config import settings
 from app.domains.finance import usecases
-from app.domains.finance.rules.ledger_files import InvoiceOptions, read_vendor_file
+from app.domains.finance.rules.ledger_files import InvoiceOptions
 from app.domains.finance.rules.reconciliation import InvoiceKind
 from app.domains.finance.rules.statement_files import CSV_PRESETS, CsvOptions
 from app.mailbox.watch import RunStarter, SignInRefusedError
@@ -116,12 +116,15 @@ async def _bills(tenant: str, name: str, raw: bytes) -> Outcome:
 
 async def _vendors(tenant: str, name: str, raw: bytes) -> Outcome:
     try:
-        vendors = read_vendor_file(name, raw)
-        await usecases.import_ledger(tenant, vendors, [], [], [])
+        result = await usecases.import_vendor_file(tenant, name, raw)
     except ValueError as exc:
         return _refusal("Vendor list", name, str(exc))
-    text = f"Vendor list {name}: {len(vendors)} vendor(s)."
-    return Outcome(detail=text, notice=text)
+    changed = result.contacts.changed
+    text = f"Vendor list {name}: {result.vendors} vendor(s), {result.contacts.added} phone or email added"
+    if changed:
+        # A vendor's phone or email changing, and then its bank account, is the usual shape of a fraud (pattern 196): the team is told how many, and the note beside the file says which.
+        text += f"; {len(changed)} vendor(s) now have a different phone or email than before, which a person should confirm with the vendor on the number they already had"
+    return Outcome(detail="\n".join([text + ".", *(f"changed: {vendor} ({kind})" for vendor, kind in changed)]), notice=text + ".", severity="critical" if changed else "info")
 
 
 async def _batch(tenant: str, name: str, raw: bytes) -> Outcome:
