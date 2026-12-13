@@ -1,4 +1,4 @@
-"""The ERP's invoice and vendor files (`app/core/ledger_files.py`, pattern 192): what each shape of export gives, and what is refused rather than guessed.
+"""The ERP's invoice and vendor files (`app/domains/finance/rules/ledger_files.py`, pattern 192): what each shape of export gives, and what is refused rather than guessed.
 
 The fixtures in scenarios/ledger/ are invented in the shapes real exports take (a QuickBooks-style report with a title above its header, an Oracle Payables report with a line per row and no id);
 the inline files are the single rule each test is about."""
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core.ledger_files import (
+from app.domains.finance.rules.ledger_files import (
     InvoiceOptions,
     LedgerFileError,
     merged_vendors,
@@ -15,10 +15,10 @@ from app.core.ledger_files import (
     read_vendor_file,
     total_by_currency,
 )
-from app.core.reconciliation import InvoiceKind, VendorDirectory
-from app.core.statement_files import CSV_PRESETS
+from app.domains.finance.rules.reconciliation import InvoiceKind, VendorDirectory
+from app.domains.finance.rules.statement_files import CSV_PRESETS
 
-FILES = Path(__file__).resolve().parents[2] / "scenarios" / "ledger"
+FILES = Path(__file__).resolve().parents[4] / "scenarios" / "ledger"
 US = InvoiceOptions(fmt=CSV_PRESETS["us"], currency="USD")
 
 

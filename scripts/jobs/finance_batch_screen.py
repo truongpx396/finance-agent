@@ -19,8 +19,8 @@ from pathlib import Path
 
 from app.adapters.inbound.channels.door import make_http_client
 from app.core.config import settings
-from app.core.payment_files import BatchFileError
 from app.domains.finance import usecases
+from app.domains.finance.rules.payment_files import BatchFileError
 from app.domains.finance.usecases import notice_text, report
 from app.mailbox.watch import SignInRefusedError
 from app.platform.job_runtime import scheduled_job

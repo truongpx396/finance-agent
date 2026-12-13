@@ -6,8 +6,6 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
-from app.core.statements import Statement
 from app.domains.finance import store
 from app.domains.finance.ports import (
     LedgerInUseError,
@@ -15,6 +13,13 @@ from app.domains.finance.ports import (
     PeriodStateError,
     StatementRefusedError,
 )
+from app.domains.finance.rules.reconciliation import (
+    BankLine,
+    Direction,
+    Invoice,
+    InvoiceKind,
+)
+from app.domains.finance.rules.statements import Statement
 
 
 class _Cursor:

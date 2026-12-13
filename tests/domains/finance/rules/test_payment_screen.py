@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.payment_screen import (
+from app.domains.finance.rules.payment_screen import (
     BatchLine,
     Finding,
     Hold,
@@ -15,7 +15,7 @@ from app.core.payment_screen import (
     normalize_account,
     screen_batch,
 )
-from app.core.reconciliation import Invoice, VendorDirectory
+from app.domains.finance.rules.reconciliation import Invoice, VendorDirectory
 
 VENDORS = VendorDirectory({"acme": ["Acme Corp", "ACME CORP US"], "globex": ["Globex GmbH", "GLOBEX GERMANY"]})
 GOOD_IBAN = "DE89 3704 0044 0532 0130 00"

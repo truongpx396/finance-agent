@@ -58,7 +58,7 @@ chooses the tool, quotes what it returns with its source, and explains the excep
 never pays, posts to an ERP or changes where a vendor is paid.
 
 ```text
-question ──► model picks a typed, read-only tool ──► tool reads the tenant's ledger ──► app/core/reconciliation.py decides each line
+question ──► model picks a typed, read-only tool ──► tool reads the tenant's ledger ──► app/domains/finance/rules/reconciliation.py decides each line
    ▲                                                                                              │
    └── answer quotes the tool's figures and its `Source:` line ◄── counts, amounts per currency, a reason per line ◄┘
 ```
@@ -67,7 +67,7 @@ question ──► model picks a typed, read-only tool ──► tool reads the 
 
 | | |
 |---|---|
-| **Built** | The matching core ([app/core/reconciliation.py](app/core/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`hold_payment`, `release_hold`) in a pending-actions table, a payment-batch screen (a CSV or pain.001 file checked line by line against the books; a changed vendor account is blocked until a person confirms it by phone), bank statement files (MT940, camt.053, CSV) imported only when they foot, the ERP's invoice and vendor files read one row per bill with nothing guessed, the one-year test (`make finance-year`), the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
+| **Built** | The matching core ([app/domains/finance/rules/reconciliation.py](app/domains/finance/rules/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`hold_payment`, `release_hold`) in a pending-actions table, a payment-batch screen (a CSV or pain.001 file checked line by line against the books; a changed vendor account is blocked until a person confirms it by phone), bank statement files (MT940, camt.053, CSV) imported only when they foot, the ERP's invoice and vendor files read one row per bill with nothing guessed, the one-year test (`make finance-year`), the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
 | **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or live bank-feed connector (a statement *file* is read: MT940, camt.053, CSV) |
 | **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or live bank-feed integration (a person hands over the files) · a customer's bank file: the statement readers were built on invented content in the layouts banks publish, then run on 22 other people's sample files (65 of 79 statements foot; the rest are inconsistent in themselves), and the CSV reader on 31 public CSV exports (24 read in full, 12 foot on their own balances) · an ERP's own export: the invoice reader was run on public bill files (Oracle payables reports and others), not on a QuickBooks or Xero export |
 
@@ -125,7 +125,7 @@ The skill [month-end-reconciliation](app/domains/finance/skills/month-end-reconc
 ```bash
 pip install -r requirements.txt
 python -m scripts.tools.finance_sample              # the data-quality report, the decisions and the score
-pytest tests/core/test_reconciliation.py tests/domains/finance tests/scripts/tools/test_finance_sample.py
+pytest tests/domains/finance/rules/test_reconciliation.py tests/domains/finance tests/scripts/tools/test_finance_sample.py
 ```
 
 **The agent itself** needs the stack: Docker with Compose, a native [Ollama](https://ollama.com) (the gateway reaches it at `host.docker.internal:11434`), and for the web page Node 22.
@@ -188,13 +188,13 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 
 | Path | What |
 |---|---|
-| `app/core/reconciliation.py` | The matching rules: pure, standard library only |
+| `app/domains/finance/rules/reconciliation.py` | The matching rules: pure, standard library only |
 | `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
 | `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` · `43-finance-statements-and-periods.sql` · `44-finance-actions-lifecycle.sql` · `45-finance-payment-screen.sql` | The `fin_*` tables, the direction, account, kind and dates added to them, the bank statements and signed-off months, what an action records when it is released or carried out, and the vendor accounts and submitted batches the payment screen uses (re-runnable; `make appdata-migrate` applies them to an existing database) |
 | `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_period.py` · `finance_export.py` · `finance_screen.py` | The seeded month and its score · the loader (`make finance-load`) · a month's sign-off (`make finance-period`) · what the payment run reads (`make finance-export`) · the payment-batch screen and the vendor accounts it compares with (`make finance-screen`) |
-| `app/core/statement_files.py` · `app/domains/finance/statement_import.py` · `scripts/tools/finance_statement.py` · `finance_year.py` · `scenarios/statements/` | The MT940, camt.053 and CSV readers · the check that a file foots before it is stored · `make finance-statement` and `make finance-year` · bank files in real layouts (invented content) |
-| `app/core/ledger_files.py` · `app/domains/finance/ledger_import.py` · `scripts/tools/finance_invoices.py` · `scenarios/ledger/` | The ERP's invoice and vendor files read one row per bill, nothing guessed · `make finance-invoices` · files in the shapes real exports take (invented content) |
-| `tests/core/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
+| `app/domains/finance/rules/statement_files.py` · `app/domains/finance/statement_import.py` · `scripts/tools/finance_statement.py` · `finance_year.py` · `scenarios/statements/` | The MT940, camt.053 and CSV readers · the check that a file foots before it is stored · `make finance-statement` and `make finance-year` · bank files in real layouts (invented content) |
+| `app/domains/finance/rules/ledger_files.py` · `app/domains/finance/ledger_import.py` · `scripts/tools/finance_invoices.py` · `scenarios/ledger/` | The ERP's invoice and vendor files read one row per bill, nothing guessed · `make finance-invoices` · files in the shapes real exports take (invented content) |
+| `tests/domains/finance/rules/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
 | `docs/FINANCE_CLOSE.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | What is built and what is not · the data by kind: where it comes from, how it is handled, where it goes · where this repository comes from |
 
 ## 🚧 Known gaps

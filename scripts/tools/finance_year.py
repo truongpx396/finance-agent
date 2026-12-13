@@ -27,13 +27,13 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from app.core.ledger_files import (
+from app.domains.finance.rules.ledger_files import (
     InvoiceOptions,
     LedgerFileError,
     read_invoice_file,
     read_vendor_file,
 )
-from app.core.reconciliation import (
+from app.domains.finance.rules.reconciliation import (
     BankLine,
     Decision,
     Direction,
@@ -42,8 +42,12 @@ from app.core.reconciliation import (
     VendorDirectory,
     reconcile,
 )
-from app.core.statement_files import CSV_PRESETS, CsvOptions, StatementFileError
-from app.core.statements import chain_gaps
+from app.domains.finance.rules.statement_files import (
+    CSV_PRESETS,
+    CsvOptions,
+    StatementFileError,
+)
+from app.domains.finance.rules.statements import chain_gaps
 from app.domains.finance.usecases import CheckedStatement, check_statement_file
 from scripts.tools.finance_sample import Truth, score
 from scripts.tools.finance_statement import (

@@ -1,6 +1,6 @@
 # Invoice and vendor files
 
-The ERP's side of the books, in the shapes real exports take, for `app/core/ledger_files.py`. `tests/core/test_ledger_files.py` reads each one and checks what it gives and what it leaves out. The content is
+The ERP's side of the books, in the shapes real exports take, for `app/domains/finance/rules/ledger_files.py`. `tests/domains/finance/rules/test_ledger_files.py` reads each one and checks what it gives and what it leaves out. The content is
 invented; the shapes come from files other people published (pattern 192): a QuickBooks-style bills report with a title above its header, an Oracle Payables report (one row per line of a bill, the
 bill's amount repeated on each, no id of its own, a Credit Memo as a negative amount), and a vendor list with a company name next to the vendor.
 

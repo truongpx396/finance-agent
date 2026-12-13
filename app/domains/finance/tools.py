@@ -2,7 +2,7 @@
 
 Four typed tools, none of which writes and none of which takes a query: a period or a vendor in, figures out. The period is not the model's choice: it passes the days a person named, or
 nothing, and `usecases.resolve_period` settles which period the figures are for (the tenant's open close period when none was named) and says so as the first line of every answer. Every number in an answer is one of these tools' output, computed
-by `app/core/reconciliation.py` over the tenant's ledger (the model adds nothing up), and every output ends with a `Source:` line naming the tables, the period and the row
+by `app/domains/finance/rules/reconciliation.py` over the tenant's ledger (the model adds nothing up), and every output ends with a `Source:` line naming the tables, the period and the row
 counts, so an answer can say where it came from. Text a bank or a vendor wrote (a payer's name, a memo, the reason a row was refused) goes inside the untrusted frame.
 """
 import re
@@ -15,7 +15,12 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.core.reconciliation import (
+from app.core.security import SecurityCtx, valid_ctx
+from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
+from app.core.tool_schema import ToolArgs
+from app.core.untrusted import frame_untrusted
+from app.domains.finance.ports import PeriodUnresolvedError
+from app.domains.finance.rules.reconciliation import (
     CURRENCY_EXPONENT,
     BankLine,
     Decision,
@@ -24,11 +29,6 @@ from app.core.reconciliation import (
     InvoiceKind,
     Outcome,
 )
-from app.core.security import SecurityCtx, valid_ctx
-from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
-from app.core.tool_schema import ToolArgs
-from app.core.untrusted import frame_untrusted
-from app.domains.finance.ports import PeriodUnresolvedError
 from app.domains.finance.screen_report import MAX_ROWS, blocks, header
 from app.domains.finance.usecases import (
     PeriodResult,

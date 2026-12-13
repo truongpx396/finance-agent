@@ -4,8 +4,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import Outcome
 from app.domains.finance.ports import ledger_store
+from app.domains.finance.rules.reconciliation import Outcome
 from app.domains.finance.usecases import (
     amount_by_currency,
     invoice_balances,

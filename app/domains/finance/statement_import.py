@@ -8,14 +8,18 @@ several accounts and no saying is refused rather than guessed.
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from app.core.reconciliation import BankLine
-from app.core.statement_files import (
+from app.domains.finance.rules.reconciliation import BankLine
+from app.domains.finance.rules.statement_files import (
     CsvOptions,
     ParsedStatement,
     StatementFileError,
     parse_statement_file,
 )
-from app.core.statements import Statement, chain_gaps, statement_refusal
+from app.domains.finance.rules.statements import (
+    Statement,
+    chain_gaps,
+    statement_refusal,
+)
 
 
 @dataclass(frozen=True)

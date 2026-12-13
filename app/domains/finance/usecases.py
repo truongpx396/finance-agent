@@ -1,6 +1,6 @@
 """The finance module's published use cases: what the tools and, from outside the module, the loader and the nightly run call.
 
-`reconcile_period` is the one place the ledger and the pure rules (`app/core/reconciliation.py`) meet: it reads the tenant's ledger through the port and decides every
+`reconcile_period` is the one place the ledger and the pure rules (`app/domains/finance/rules/reconciliation.py`) meet: it reads the tenant's ledger through the port and decides every
 line up to the period's end, because a payment's meaning depends on the ones before it, and reports the ones inside the period. It writes nothing.
 
 `hold_payment` and `release_hold` are the agent's writes, and they record, they do not execute: each re-derives the claim from the same rules before it writes (the model
@@ -20,29 +20,6 @@ from enum import StrEnum
 from typing import Literal
 
 from app.core.config import settings
-from app.core.ledger_files import InvoiceOptions
-from app.core.reconciliation import (
-    BankLine,
-    Decision,
-    Invoice,
-    InvoiceKind,
-    Outcome,
-    VendorDirectory,
-    find_duplicate_invoices,
-    invoice_states,
-    reconcile,
-)
-from app.core.statement_files import CsvOptions
-from app.core.statements import (
-    PeriodState,
-    Statement,
-    chain_gaps,
-    month_bounds,
-    months_between,
-    oldest_open_month,
-    period_of,
-    statement_refusal,
-)
 from app.core.system_runs import valid_ref
 from app.domains.finance.export import HoldRow, holds_csv
 from app.domains.finance.ledger_import import (
@@ -61,6 +38,29 @@ from app.domains.finance.ports import (
     StatementRefusedError,
     action_store,
     ledger_store,
+)
+from app.domains.finance.rules.ledger_files import InvoiceOptions
+from app.domains.finance.rules.reconciliation import (
+    BankLine,
+    Decision,
+    Invoice,
+    InvoiceKind,
+    Outcome,
+    VendorDirectory,
+    find_duplicate_invoices,
+    invoice_states,
+    reconcile,
+)
+from app.domains.finance.rules.statement_files import CsvOptions
+from app.domains.finance.rules.statements import (
+    PeriodState,
+    Statement,
+    chain_gaps,
+    month_bounds,
+    months_between,
+    oldest_open_month,
+    period_of,
+    statement_refusal,
 )
 from app.domains.finance.screen_report import (
     notice_text as notice_text,  # published with the screen's use cases: what a job tells the team

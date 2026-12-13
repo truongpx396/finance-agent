@@ -1,6 +1,6 @@
 """What leaves the finance module as a file: the open holds the payment run reads (docs/FINANCE_CLOSE.md).
 
-Standard library and `app/core/reconciliation.py` only. A file is a read of what a person already approved: building it changes nothing. Every text cell passes `safe_cell`: a vendor name is typed into an ERP by someone else, and a cell that begins with `=`, `+`, `-` or `@`
+Standard library and `app/domains/finance/rules/reconciliation.py` only. A file is a read of what a person already approved: building it changes nothing. Every text cell passes `safe_cell`: a vendor name is typed into an ERP by someone else, and a cell that begins with `=`, `+`, `-` or `@`
 is a formula to a spreadsheet that opens the file (CSV injection), so it is written as text.
 """
 import csv
@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from app.core.reconciliation import CURRENCY_EXPONENT
+from app.domains.finance.rules.reconciliation import CURRENCY_EXPONENT
 
 HOLDS_HEADER = ("invoice_id", "invoice_number", "vendor", "amount", "currency", "reason", "evidence", "proposed_by", "action_id", "held_since")
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")

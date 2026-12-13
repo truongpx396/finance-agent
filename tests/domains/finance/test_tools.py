@@ -4,10 +4,15 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
 from app.core.tool_runtime import NO_CTX_REFUSAL
 from app.core.untrusted import CLOSE_TAG, OPEN_TAG
 from app.domains.finance.domain import FINANCE_DOMAIN_PLUGIN, FINANCE_MANIFEST
+from app.domains.finance.rules.reconciliation import (
+    BankLine,
+    Direction,
+    Invoice,
+    InvoiceKind,
+)
 from app.domains.finance.tools import (
     TOOL_CAPABILITIES,
     TOOLS,

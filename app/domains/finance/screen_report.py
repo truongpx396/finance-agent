@@ -5,8 +5,8 @@ Text from the file (a payee, a reference, an account) is the file's author's, so
 """
 from collections.abc import Sequence
 
-from app.core.payment_screen import BatchLine, BatchVerdict, Status
 from app.domains.finance.export import amount_text
+from app.domains.finance.rules.payment_screen import BatchLine, BatchVerdict, Status
 
 _SHOWN = {Status.CLEAN: "clean", Status.REVIEW: "FOR A PERSON", Status.BLOCKED: "BLOCKED"}
 MAX_ROWS = 60

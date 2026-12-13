@@ -1,6 +1,6 @@
 """Invoice and vendor files as the ledger takes them: an ERP's list of bills and credit notes, and its vendors (docs/TOOL_PATTERNS.md 192).
 
-Standard library and `app/core/reconciliation.py` only, so the same reading runs in a tool, a job and a test. The ledger's invoices are the ERP's to own, so what comes in here is
+Standard library and `app/domains/finance/rules/reconciliation.py` only, so the same reading runs in a tool, a job and a test. The ledger's invoices are the ERP's to own, so what comes in here is
 the ERP's own rows and nothing is repaired: a row that cannot be read is reported with its reason and left out (never guessed), and a rule below is stricter than a spreadsheet would be
 wherever a guess would put a wrong number in the books:
 
@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from app.core.reconciliation import (
+from app.domains.finance.rules.reconciliation import (
     Invoice,
     InvoiceKind,
     RowError,
@@ -29,7 +29,7 @@ from app.core.reconciliation import (
     parse_amount,
     parse_date,
 )
-from app.core.statement_files import (
+from app.domains.finance.rules.statement_files import (
     CSV_PRESETS,
     TIME_OF_DAY,
     StatementFileError,

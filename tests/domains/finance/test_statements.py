@@ -5,14 +5,14 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import BankLine, Direction
-from app.core.statements import PeriodState, Statement
 from app.domains.finance import usecases
 from app.domains.finance.ports import (
     PeriodClosedError,
     PeriodStateError,
     StatementRefusedError,
 )
+from app.domains.finance.rules.reconciliation import BankLine, Direction
+from app.domains.finance.rules.statements import PeriodState, Statement
 from app.domains.finance.tools import reconciliation_summary
 from tests.domains.finance.conftest import CONFIG
 

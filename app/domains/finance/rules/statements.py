@@ -12,7 +12,7 @@ from decimal import Decimal
 from enum import StrEnum
 from itertools import pairwise
 
-from app.core.reconciliation import BankLine, Direction
+from app.domains.finance.rules.reconciliation import BankLine, Direction
 
 
 @dataclass(frozen=True)

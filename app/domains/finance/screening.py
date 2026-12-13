@@ -1,7 +1,7 @@
 """The payment-batch screen's use cases (docs/TOOL_PATTERNS.md 190), published through `usecases.py` like the rest of the module.
 
 `screen_lines` is the one place a batch and the ledger meet: it reads the tenant's vendors, invoices, bank lines, open holds and known accounts through the ports and hands them to the
-pure rules (`app/core/payment_screen.py`). It writes nothing. What a person keeps for it is written by the other functions here: a submitted batch, an account a vendor was paid on,
+pure rules (`app/domains/finance/rules/payment_screen.py`). It writes nothing. What a person keeps for it is written by the other functions here: a submitted batch, an account a vendor was paid on,
 an account a person confirmed with the vendor. None is a tool the model has, and `record_paid` runs only for a batch that is safe at that moment, so an account slipped into a batch that
 failed a check never becomes "the one this vendor is always paid on".
 """
@@ -9,8 +9,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from app.core.payment_files import parse_batch
-from app.core.payment_screen import (
+from app.domains.finance.ports import (
+    StoredBatch,
+    action_store,
+    ledger_store,
+    payment_screen_store,
+)
+from app.domains.finance.rules.payment_files import parse_batch
+from app.domains.finance.rules.payment_screen import (
     BatchLine,
     BatchVerdict,
     Hold,
@@ -19,12 +25,10 @@ from app.core.payment_screen import (
     normalize_account,
     screen_batch,
 )
-from app.core.reconciliation import VendorDirectory, invoice_states, reconcile
-from app.domains.finance.ports import (
-    StoredBatch,
-    action_store,
-    ledger_store,
-    payment_screen_store,
+from app.domains.finance.rules.reconciliation import (
+    VendorDirectory,
+    invoice_states,
+    reconcile,
 )
 
 

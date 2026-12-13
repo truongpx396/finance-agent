@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.payment_files import (
+from app.domains.finance.rules.payment_files import (
     MAX_LINES,
     BatchFileError,
     parse_batch,

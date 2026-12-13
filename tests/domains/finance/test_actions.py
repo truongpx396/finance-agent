@@ -2,7 +2,6 @@
 whether it is a copy, what backs a bank-details hold, and the amount are re-derived here from the same rules the reads use."""
 from decimal import Decimal
 
-from app.core.reconciliation import Invoice, InvoiceKind
 from app.core.tool_runtime import NO_CTX_REFUSAL
 from app.domains.finance import usecases
 from app.domains.finance.action_tools import (
@@ -14,6 +13,7 @@ from app.domains.finance.action_tools import (
     list_pending_actions,
 )
 from app.domains.finance.domain import FINANCE_DOMAIN_PLUGIN, FINANCE_MANIFEST
+from app.domains.finance.rules.reconciliation import Invoice, InvoiceKind
 from tests.domains.finance.conftest import CONFIG
 
 CTX = {"tenant": "ecorp", "principal": "controller", "claims": {}}

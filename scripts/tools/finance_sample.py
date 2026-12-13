@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from datetime import date, timedelta
 from decimal import Decimal
 
-from app.core.reconciliation import (
+from app.domains.finance.rules.reconciliation import (
     CURRENCY_EXPONENT,
     SOURCE_FORMATS,
     BankLine,

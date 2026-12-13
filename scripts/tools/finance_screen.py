@@ -17,8 +17,8 @@ from datetime import date
 from pathlib import Path
 
 from app.bootstrap import wire
-from app.core.payment_files import BatchFileError
 from app.domains.finance import usecases
+from app.domains.finance.rules.payment_files import BatchFileError
 from app.domains.finance.usecases import report, screen_file
 
 

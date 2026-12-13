@@ -1,18 +1,18 @@
 """An invoice file, and optionally a vendor file, as the finance module takes them: read, the vendors named, a name clash refused, before anything is stored (docs/TOOL_PATTERNS.md 192).
 
-No store here, so a file can be checked (`make finance-invoices` with `--check`) on a machine with no database. What the rows may be, and what is left out, is `app/core/ledger_files.py`'s.
+No store here, so a file can be checked (`make finance-invoices` with `--check`) on a machine with no database. What the rows may be, and what is left out, is `app/domains/finance/rules/ledger_files.py`'s.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from app.core.ledger_files import (
+from app.domains.finance.rules.ledger_files import (
     InvoiceFile,
     InvoiceOptions,
     merged_vendors,
     read_invoice_file,
     read_vendor_file,
 )
-from app.core.reconciliation import VendorDirectory
+from app.domains.finance.rules.reconciliation import VendorDirectory
 
 
 @dataclass(frozen=True)
