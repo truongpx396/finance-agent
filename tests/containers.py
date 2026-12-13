@@ -442,6 +442,36 @@ def ensure_qdrant() -> dict[str, str]:
     return _acquire("qdrant", _start)
 
 
+def ensure_minio() -> dict[str, str]:
+    """Real MinIO (same image deploy/dev/infra.yml's `minio` service uses), with the dev stack's root credentials. Returns `endpoint` as `host:port`."""
+    _require_docker("a real MinIO")
+
+    def _start() -> dict[str, Any]:
+        import httpx
+        from testcontainers.core.container import DockerContainer
+
+        container = (
+            DockerContainer(_shipped_image("minio"))
+            .with_exposed_ports(9000)
+            .with_env("MINIO_ROOT_USER", "minioadmin")
+            .with_env("MINIO_ROOT_PASSWORD", "minioadmin")
+            .with_command("server /data")
+        )
+        container.start()
+        endpoint = f"{container.get_container_host_ip()}:{int(container.get_exposed_port(9000))}"
+        for attempt in range(30):
+            try:
+                httpx.get(f"http://{endpoint}/minio/health/live", timeout=2).raise_for_status()
+                break
+            except Exception:  # retry until the timeout below
+                if attempt == 29:
+                    raise
+                time.sleep(1)
+        return {"container_id": container.get_wrapped_container().id, "endpoint": endpoint}
+
+    return _acquire("minio", _start)
+
+
 # The page every REAL-browser crawl test renders (tests/integration/test_web_crawler_live.py,
 # tests/live/test_domain_crawl_tools_live.py) and the heading its markdown must contain. One shared
 # definition, so the next time a third-party page changes under these tests it is a one-line fix.

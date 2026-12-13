@@ -639,6 +639,15 @@ describe("the page", () => {
     expect((element(".other-domain") as unknown as HTMLDetailsElement).open).toBe(false);
   });
 
+  it("starts on the first domain the deployment enables when the default one is not among them", async () => {
+    const { element, container } = start({ "GET /v1/runtime": () => json({ ...card, agents: [agent("finance", "Finance / Payment control")] }) });
+
+    await screen.findByRole("option", { name: "Finance / Payment control" });
+
+    await waitFor(() => expect(element("#domainSelect").value).toBe("finance"));
+    expect([...(container.querySelector("#domainSelect") as HTMLSelectElement).options].map((option) => option.value)).toEqual(["finance"]);
+  });
+
   it("takes /compact as a command: it compacts this conversation and is never sent as a message", async () => {
     const { api, user, element, container } = start({
       "POST /chat/stream/queued": () => sse({ type: "token", content: "four" }, { type: "done" }),

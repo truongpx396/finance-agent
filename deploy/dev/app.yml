@@ -56,6 +56,8 @@ x-app-env: &app-env
   KNOWLEDGE_EDITOR_ROLES: ${KNOWLEDGE_EDITOR_ROLES:-}
   # Who is staff, for the team's assistants (docs/ACCESS_PATTERNS.md 172). Empty = no check, as before customers existed: name it before a customer can sign in.
   STAFF_ROLES: ${STAFF_ROLES:-}
+  # The domains the deployment shows (docs/ACCESS_PATTERNS.md 194). Empty shows every registered domain; the finance demo sets `finance`, so nobody lands in an example assistant.
+  ENABLED_DOMAINS: ${ENABLED_DOMAINS:-}
   SUPPORT_SEES_PUBLIC_KNOWLEDGE: ${SUPPORT_SEES_PUBLIC_KNOWLEDGE:-true}
   PUBLIC_TICKETS_PER_DAY: ${PUBLIC_TICKETS_PER_DAY:-5}
   # System runs (specs/032): off until both the roles and the domains are named.
@@ -401,6 +403,70 @@ services:
       caddy-gateway:
         condition: service_started
         # Its own profile (`gateway`): the bot needs the front door, but `docker compose --profile slack` alone must still parse. `make slack-up` enables both.
+        required: false
+
+  # --- The finance jobs (profile `finance`; `make finance-jobs-up`; scripts/jobs/finance_jobs.py): the finance agent's own automation as one container. It looks at the drop folder in MinIO
+  # (a statement, the ERP's bills, the vendor list or a payment batch put under finance-drop/inbox/<kind>/, from the console on :9001 or any S3 client), runs the mail watcher on a timer, and starts the
+  # daily bank check, each a system run through the front door as the mail watcher's service account (`make mail-demo-setup` creates it and prints MAIL_WATCH_*). Like the bots it reaches the API and
+  # Casdoor by their public names (Caddy's aliases) and trusts Caddy's local CA through CHANNEL_CA_FILE. Its health check is the loop's heartbeat, a tick every FINANCE_JOBS_TICK_SECONDS; a pass that
+  # runs long beats between tasks, and the limit is raised above the longest a task may take (TASK_TIMEOUT_SECONDS, 240). ---
+  finance-jobs:
+    <<: *hardened
+    build: *app-build
+    profiles: ["finance"]
+    restart: unless-stopped
+    command: ["python", "-m", "scripts.jobs.finance_jobs"]
+    # A clean stop flushes telemetry, and with no collector up that retries for about twenty seconds (measured): the default ten would kill it mid-flush.
+    stop_grace_period: 40s
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.platform.worker_heartbeat"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    environment:
+      <<: *app-env
+      AUTH_MODE: identity
+      CHANNEL_API_URL: ${AUTHLIMIT_AUDIENCE:-https://api.localhost:8443}
+      CHANNEL_CA_FILE: /ca/caddy-root.crt
+      WEB_AUTH_ISSUER: ${AUTHLIMIT_ISSUER:-https://auth.localhost:8443}
+      WEB_AUTH_AUDIENCE: ${AUTHLIMIT_AUDIENCE:-https://api.localhost:8443}
+      WORKER_HEARTBEAT_MAX_AGE_SECONDS: "300"
+      # The mail watcher (specs/033). Unset, the loop still takes files from the drop folder and says the mail pass and the daily check need the service account.
+      MAIL_WATCH_TENANT: ${MAIL_WATCH_TENANT:-}
+      MAIL_WATCH_MAILBOX: ${MAIL_WATCH_MAILBOX:-}
+      MAIL_WATCH_USERNAME: ${MAIL_WATCH_USERNAME:-}
+      MAIL_WATCH_PASSWORD: ${MAIL_WATCH_PASSWORD:-}
+      MAIL_WATCH_MAX_PER_RUN: ${MAIL_WATCH_MAX_PER_RUN:-50}
+      MAIL_WATCH_BACKFILL_HOURS: ${MAIL_WATCH_BACKFILL_HOURS:-24}
+      MAIL_SOURCE: ${MAIL_SOURCE:-gmail}
+      MAILPIT_URL: ${MAILPIT_URL:-http://mailpit:8025}
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      GMAIL_CLIENT_ID: ${GMAIL_CLIENT_ID:-}
+      GMAIL_CLIENT_SECRET: ${GMAIL_CLIENT_SECRET:-}
+      GMAIL_REFRESH_TOKEN: ${GMAIL_REFRESH_TOKEN:-}
+      MAIL_KNOWN_DOMAINS: ${MAIL_KNOWN_DOMAINS:-}
+      FINANCE_JOBS_TICK_SECONDS: ${FINANCE_JOBS_TICK_SECONDS:-10}
+      FINANCE_JOBS_MAIL_EVERY_SECONDS: ${FINANCE_JOBS_MAIL_EVERY_SECONDS:-300}
+      FINANCE_JOBS_DAILY_AT: ${FINANCE_JOBS_DAILY_AT-01:30}
+      FINANCE_DROP_PREFIX: ${FINANCE_DROP_PREFIX:-finance-drop}
+      FINANCE_DROP_FORMAT: ${FINANCE_DROP_FORMAT:-iso}
+      FINANCE_DROP_CURRENCY: ${FINANCE_DROP_CURRENCY:-}
+      FINANCE_DROP_ACCOUNT: ${FINANCE_DROP_ACCOUNT:-main}
+    volumes:
+      - ${FINANCE_CA_FILE:-/dev/null}:/ca/caddy-root.crt:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # so OTEL_EXPORTER_OTLP_ENDPOINT resolves on native Linux Docker too
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+      appdata-migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+      caddy-gateway:
+        condition: service_started
+        # Its own profile (`gateway`): the jobs need the front door to start a run, but `docker compose --profile finance` alone must still parse. `make finance-jobs-up` enables both.
         required: false
 
 volumes:

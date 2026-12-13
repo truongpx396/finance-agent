@@ -76,6 +76,18 @@ slack-up: front-door-ca  ## Run the Slack approvals bot as a container behind th
 slack-down: front-door-secrets  ## Stop and remove the Slack approvals bot container
 	$(GATEWAY_COMPOSE) --profile slack rm -sf slack-bot
 
+# The finance jobs as a container (profile `finance`; scripts/jobs/finance_jobs.py): the drop folder, the mail watcher on a timer and the daily bank check, behind the front door like the bots. It needs the front
+# door (`make front-door-up`), the finance agent's settings in `.env` (`make mail-demo-setup` prints MAIL_WATCH_*; SYSTEM_RUN_DOMAINS and SYSTEM_RUN_ROLES must name finance), and the API running as a container
+# (`make up-app`) so a run it starts has a worker that serves finance.
+finance-jobs-up: front-door-ca  ## Run the finance jobs as a container behind the front door: the drop folder in MinIO, the mail watcher, the daily bank check (see .env.example, "The finance jobs")
+	FINANCE_CA_FILE=$(FRONT_DOOR_DIR)/caddy-root.crt $(GATEWAY_COMPOSE) --profile finance up -d --build --no-deps finance-jobs
+
+finance-jobs-down: front-door-secrets  ## Stop and remove the finance jobs container
+	$(GATEWAY_COMPOSE) --profile finance rm -sf finance-jobs
+
+finance-jobs-logs:  ## Follow the finance jobs' log
+	$(COMPOSE) --profile finance logs -f --tail=100 finance-jobs
+
 ##@ Front door: checks (manual)
 
 # govulncheck inside the image the Dockerfile builds with, so it reports on the standard library that ships, not on whatever Go is installed here.
