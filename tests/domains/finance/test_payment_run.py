@@ -23,7 +23,7 @@ from app.domains.finance.tools import (
     list_exceptions,
     reconciliation_summary,
 )
-from tests.domains.finance.conftest import CONFIG
+from tests.domains.finance.conftest import CONFIG, confirm_by_phone
 
 CTX = {"tenant": "ecorp", "principal": "controller", "claims": {}}
 
@@ -88,7 +88,7 @@ async def test_written_nulls_mean_no_period_and_one_sided_or_wrong_year_periods_
 # --- the reason for a bank-details hold is the vendor's email, not the model's reading ------------------------------------
 
 
-async def test_a_bank_details_hold_names_the_vendors_email_and_keeps_it_as_evidence(ledger, actions, mailbox):
+async def test_a_bank_details_hold_names_the_vendors_email_and_keeps_it_as_evidence(phoned, actions):
     out = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", " VB-1 ")
 
     assert out.status == "recorded"
@@ -153,10 +153,11 @@ async def test_a_person_who_proposes_more_holds_than_the_cap_in_a_day_is_refused
     assert other.status == "recorded", "the cap is per person"
 
 
-async def test_a_released_hold_still_counts_toward_the_cap(ledger, actions, mailbox, monkeypatch):
+async def test_a_released_hold_still_counts_toward_the_cap(phoned, actions, monkeypatch):
     monkeypatch.setattr(settings, "finance_max_holds_per_day", 1)
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
-    await usecases.release_hold("ecorp", "controller", "ERP-9", "the vendor confirmed it")
+    await confirm_by_phone()
+    assert (await usecases.release_hold("ecorp", "controller", "ERP-9", "the vendor confirmed it")).status == "released"
 
     again = await usecases.hold_payment("ecorp", "controller", "ERP-108", "bank_details_changed", "call-2", "VB-1")
 
@@ -166,8 +167,9 @@ async def test_a_released_hold_still_counts_toward_the_cap(ledger, actions, mail
 # --- release_hold ---------------------------------------------------------------------------------------------------------
 
 
-async def test_a_release_frees_the_invoice_keeps_who_and_why_and_lets_it_be_held_again(ledger, actions, mailbox):
+async def test_a_release_frees_the_invoice_keeps_who_and_why_and_lets_it_be_held_again(phoned, actions):
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
+    await confirm_by_phone()
 
     out = await usecases.release_hold("ecorp", "approver", "ERP-9", "  the controller   phoned the vendor\n and confirmed ")
 
@@ -179,7 +181,7 @@ async def test_a_release_frees_the_invoice_keeps_who_and_why_and_lets_it_be_held
 
 
 @pytest.mark.parametrize(("why", "says"), [("", "says why"), ("   ", "says why"), ("x" * 301, "301 characters")])
-async def test_a_release_without_a_reason_or_with_an_essay_is_refused_and_the_hold_stands(ledger, actions, mailbox, why, says):
+async def test_a_release_without_a_reason_or_with_an_essay_is_refused_and_the_hold_stands(phoned, actions, why, says):
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
 
     out = await usecases.release_hold("ecorp", "approver", "ERP-9", why)
@@ -188,8 +190,9 @@ async def test_a_release_without_a_reason_or_with_an_essay_is_refused_and_the_ho
     assert await usecases.held_invoice_ids("ecorp") == {"ERP-9"}
 
 
-async def test_there_is_nothing_to_release_on_an_invoice_with_no_open_hold_or_in_another_tenant(ledger, actions, mailbox):
+async def test_there_is_nothing_to_release_on_an_invoice_with_no_open_hold_or_in_another_tenant(phoned, actions):
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-1")
+    await confirm_by_phone()
 
     none = await usecases.release_hold("ecorp", "approver", "ERP-115", "reason")
     other_tenant = await usecases.release_hold("someone-else", "approver", "ERP-9", "reason")
@@ -221,10 +224,10 @@ async def test_the_release_tool_refuses_without_a_context_and_without_a_reason()
 # --- what the payment run and the ERP read -------------------------------------------------------------------------------
 
 
-async def test_the_open_holds_are_a_file_the_payment_run_can_read(ledger, actions, mailbox):
+async def test_the_open_holds_are_a_file_the_payment_run_can_read(phoned, actions):
     await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-1")
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-2", "VB-1")
-    await usecases.release_hold("ecorp", "approver", "ERP-115", "different invoice")
+    await usecases.release_hold("ecorp", "approver", "ERP-115", "different invoice")  # a likely duplicate needs no callback
 
     lines = (await usecases.holds_export("ecorp")).splitlines()
 

@@ -17,6 +17,7 @@ from app.domains.finance.ports import (
     StatementRefusedError,
     StoredBatch,
 )
+from app.domains.finance.rules.callback import Callback
 from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
 from app.domains.finance.rules.reconciliation import (
     BankLine,
@@ -42,7 +43,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def ledger(monkeypatch, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql", "47-finance-callbacks.sql"):
         await reapply(appdata_url, script)  # the cached container may predate them (46 brings an older shape up to date); twice is safe
 
     @asynccontextmanager
@@ -376,4 +377,45 @@ async def test_a_payment_batch_is_kept_once_under_its_digest_read_back_whole_and
     read = await ledger.batch(mine, "3f2a9c1b04de")
     assert read is not None and (read.lines, read.unread, read.submitted_by) == (lines, (("row 3", "amount is missing"),), "maya") and read.submitted_at is not None
     assert await ledger.batch(other, "3f2a9c1b04de") is None
+
+
+async def test_the_first_load_of_a_tenants_vendor_contacts_is_the_baseline_a_new_number_for_a_vendor_is_a_change_and_nothing_is_deleted(ledger):
+    tenant, other = _tenant(), _tenant()
+    now = datetime.now(UTC)
+
+    first = await ledger.import_contacts(tenant, {"acme": [("phone", "5550100"), ("email", "ap@acme.example")]}, now)
+    rerun = await ledger.import_contacts(tenant, {"acme": [("phone", "5550100")]}, now + timedelta(days=1))
+    moved = await ledger.import_contacts(tenant, {"acme": [("phone", "5559999")], "globex": [("phone", "5550101")]}, now + timedelta(days=2))
+
+    assert (first.added, first.baseline, first.changed) == (2, True, ())
+    assert (rerun.added, rerun.changed) == (0, ())
+    assert (moved.added, moved.baseline, moved.changed) == (2, False, (("acme", "phone"),))
+    held = {(c.kind, c.value, c.baseline) for c in await ledger.contacts(tenant, "acme")}
+    assert held == {("phone", "5550100", True), ("email", "ap@acme.example", True), ("phone", "5559999", False)}
+    assert await ledger.contacts(other, "acme") == []
+    assert (await ledger.import_contacts(other, {"acme": [("phone", "5550100")]}, now)).baseline is True, "another tenant's first load is its own baseline"
+
+
+async def test_the_database_refuses_a_contact_kind_it_does_not_know_and_an_empty_value(ledger, appdata_url):
+    tenant = _tenant()
+    for kind, value in (("fax", "5550100"), ("phone", "")):
+        async with await psycopg.AsyncConnection.connect(appdata_url) as conn:
+            with pytest.raises(pg_errors.CheckViolation):
+                await conn.execute("INSERT INTO fin_vendor_contacts (tenant, vendor, kind, value, first_seen) VALUES (%s, 'acme', %s, %s, now())", [tenant, kind, value])
+
+
+async def test_a_callback_lands_once_under_either_key_is_read_back_oldest_first_with_its_id_and_belongs_to_one_tenant(ledger):
+    tenant, other = _tenant(), _tenant()
+    when = datetime.now(UTC)
+    call = Callback("5550100", "maya", when, True, "they said so")
+
+    first_id, created = await ledger.record_callback(tenant, "VB-1", "acme", call, "callback:VB-1:tc-1", "tc-1")
+    same_key, again = await ledger.record_callback(tenant, "VB-1", "acme", call, "callback:VB-1:tc-1", "tc-other")
+    same_call, replay = await ledger.record_callback(tenant, "VB-1", "acme", call, "callback:VB-1:other-key", "tc-1")
+    second_id, second = await ledger.record_callback(tenant, "VB-1", "acme", Callback("5550100", "lee", when, False), "callback:VB-1:tc-2", "tc-2")
+
+    assert (created, again, replay, second) == (True, False, False, True) and same_key == same_call == first_id
+    calls = await ledger.callbacks(tenant, "VB-1")
+    assert [(c.id, c.called_by, c.confirmed, c.note) for c in calls] == [(first_id, "maya", True, "they said so"), (second_id, "lee", False, "")]
+    assert await ledger.callbacks(other, "VB-1") == [] and await ledger.callbacks(tenant, "VB-2") == []
 

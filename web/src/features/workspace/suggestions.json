@@ -83,6 +83,7 @@
     { "text": "Which holds are waiting for the payment run?", "tools": ["list_pending_actions"] },
     { "text": "Invoice ERP-115 looks like a second copy of ERP-114. Hold its payment.", "tools": ["hold_payment"] },
     { "text": "Release the hold on ERP-115: the vendor confirmed by phone that it is a different invoice.", "tools": ["release_hold"] },
+    { "text": "I phoned Umbrella Logistics on 555-0100 about their email VB-1 and they confirmed the new bank details. Record the callback.", "tools": ["record_callback"] },
     {
       "text": "Give me today's worklist: what needs a person before the next payment run?",
       "skill": "daily-bank-check",

@@ -54,6 +54,7 @@ FINANCE_POLICY = ActionAllowlistPolicy(
             "vendor_position",
             "screen_payment_batch",
             "hold_payment",
+            "record_callback",
             "release_hold",
             "list_pending_actions",
             "read_mail",

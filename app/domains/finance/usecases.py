@@ -20,6 +20,17 @@ from typing import Literal
 
 from app.core.config import settings
 from app.core.system_runs import valid_ref
+from app.domains.finance import (
+    callbacks as callbacks,  # the module too: a tool reads its constants (NOTE_MAX)
+)
+from app.domains.finance.callbacks import (
+    CallbackOutcome as CallbackOutcome,  # the callback (pattern 196), published here with the other use cases
+)
+from app.domains.finance.callbacks import hold_notes as hold_notes
+from app.domains.finance.callbacks import (
+    import_vendor_contacts as import_vendor_contacts,
+)
+from app.domains.finance.callbacks import record_callback as record_callback
 from app.domains.finance.export import HoldRow, holds_csv
 from app.domains.finance.ledger_import import (
     LedgerFileCheck as LedgerFileCheck,  # an invoice file (pattern 192), read and checked before it is stored
@@ -28,6 +39,7 @@ from app.domains.finance.ledger_import import (
     check_invoice_file as check_invoice_file,
 )
 from app.domains.finance.ports import (
+    ContactImport,
     ImportResult,
     LedgerFileRefusedError,
     PendingAction,
@@ -36,7 +48,7 @@ from app.domains.finance.ports import (
     action_store,
     ledger_store,
 )
-from app.domains.finance.rules.ledger_files import InvoiceOptions
+from app.domains.finance.rules.ledger_files import InvoiceOptions, read_vendor_file
 from app.domains.finance.rules.reconciliation import (
     BankLine,
     Decision,
@@ -150,6 +162,20 @@ async def import_ledger(
     return await store.import_ledger(tenant, vendors, invoices, lines, rejected)
 
 
+@dataclass(frozen=True)
+class VendorFileResult:
+    vendors: int
+    contacts: ContactImport
+
+
+async def import_vendor_file(tenant: str, name: str, raw: bytes) -> VendorFileResult:
+    """The ERP's vendor list on its own: the names a bank may print for each vendor (added, never moved to another vendor, as `import_ledger` does) and the phones and emails a callback may use
+    (`callbacks.import_vendor_contacts`). Raises `LedgerFileError`, a `ValueError`, for a file with no vendor column."""
+    vendors = read_vendor_file(name, raw)
+    await import_ledger(tenant, vendors, [], [], [])
+    return VendorFileResult(len(vendors), await callbacks.import_vendor_contacts(tenant, name, raw))
+
+
 async def import_statement(
     tenant: str, statement: Statement, lines: Sequence[BankLine], unreadable: Sequence[tuple[str, str, str]] = ()
 ) -> ImportResult:
@@ -198,7 +224,10 @@ async def import_invoice_file(
     if check.refusal:
         raise LedgerFileRefusedError(check.refusal)
     rejected = [(f"{name}#row{n}", name, why) for n, why in check.file.unread]
-    return check, await import_ledger(tenant, check.vendors, check.file.invoices, [], rejected)
+    result = await import_ledger(tenant, check.vendors, check.file.invoices, [], rejected)
+    if vendors_raw is not None:
+        await callbacks.import_vendor_contacts(tenant, vendors_name or "the vendor file", vendors_raw)  # the vendor file's phones are where a callback may go (pattern 196)
+    return check, result
 
 
 @dataclass(frozen=True)
@@ -365,7 +394,8 @@ class ReleaseOutcome:
 async def release_hold(tenant: str, principal: str, invoice_id: str, why: str) -> ReleaseOutcome:
     """Lifts the hold on an invoice, so the next payment run can pay it. The model supplies the invoice and a sentence; that there is an open hold, and what it covered, are read from the
     store. Releasing pays nothing and is not a rule's to decide, so the person who approves the call is the check (Principle II); the sentence is kept with who released it, and the hold's
-    idempotency key is freed so a later reason can hold the invoice again."""
+    idempotency key is freed so a later reason can hold the invoice again. A hold for changed bank details is lifted only after a confirmed callback recorded by another person
+    (`callbacks.release_gate`, pattern 196): the person who approves the call is still a check, and no longer the only one."""
     note = " ".join(why.split())
     if not note:
         return ReleaseOutcome("refused", why="A release says why: the sentence is kept with the hold, so the next person knows what changed.")
@@ -374,6 +404,9 @@ async def release_hold(tenant: str, principal: str, invoice_id: str, why: str) -
     holds = [a for a in await open_actions(tenant, ActionKind.HOLD_PAYMENT.value) if a.invoice_id == invoice_id]
     if not holds:
         return ReleaseOutcome("refused", why=f"There is no open hold on invoice {invoice_id}; list_pending_actions shows the holds that are open.")
+    gate = await callbacks.release_gate(tenant, principal, holds)
+    if gate is not None:
+        return ReleaseOutcome("refused", why=gate)
     ids = await action_store.get().release_holds(tenant, invoice_id, principal, note)
     if not ids:
         return ReleaseOutcome("refused", why=f"The hold on invoice {invoice_id} was released by someone else a moment ago.")

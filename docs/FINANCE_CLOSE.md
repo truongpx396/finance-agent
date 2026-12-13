@@ -13,7 +13,7 @@ QuickBooks and Xero already match the easy bank lines and close the month; this 
 |---|---|---|
 | Before | A vendor's bank-change email holds its unpaid invoices (`skills/mail-vendor-bank-change/`) | Yes |
 | Before | An invoice entered twice: the later copy is held (`skills/daily-bank-check/`) | Yes |
-| Before | Releasing a bank-change hold needs a callback, by a second person, to a number on file before the email | Next |
+| Before | Releasing a bank-change hold needs a recorded callback, by a second person, to a number on file before the email (`record_callback`, `rules/callback.py`) | Yes |
 | At the run | The batch is screened: held or paid invoice, unknown payee, bad IBAN, changed account (`skills/payment-batch-screen/`) | Yes |
 | At the run | The bank file is written with only the safe payments | Next |
 | After | The statement must add up to its balances, or it is refused | Yes |
@@ -25,10 +25,10 @@ QuickBooks and Xero already match the easy bank lines and close the month; this 
 | Part | Where |
 |---|---|
 | Rules (pure code) | `app/domains/finance/rules/` |
-| Ledger and holds | `ports.py`, `store.py`, `postgres-init/39`, `40`, `43`, `45`, `46` |
+| Ledger and holds | `ports.py`, `store.py`, `postgres-init/39`, `40`, `43`, `45`, `46`, `47` |
 | Read tools | `reconciliation_summary`, `list_exceptions`, `find_duplicate_payments`, `vendor_position`, `screen_payment_batch`, `read_mail`, `count_similar_mail` |
-| Writes (approved) | `hold_payment`, `release_hold`; `list_pending_actions` reads them |
-| Jobs | `scripts/jobs/finance_daily_check.py`, `finance_batch_screen.py`, `mail_watch.py` |
+| Writes (approved) | `hold_payment`, `release_hold`, `record_callback`; `list_pending_actions` reads them |
+| Jobs | `scripts/jobs/finance_jobs.py`: one container (`make finance-jobs-up`) that reads a drop folder in MinIO, runs the mail watcher and starts the daily check; the jobs it runs: `finance_drop.py`, `finance_daily_check.py`, `mail_watch.py`; `finance_batch_screen.py` for a batch by hand |
 | Data in | `make finance-statement`, `make finance-invoices`, `make finance-screen accounts ...`; `make finance-load` (sample, dev only) |
 
 Guards: an answer states only figures a tool returned (pattern 180); the period is code's (187); a statement must foot (191); an invoice file is read only
@@ -38,4 +38,4 @@ where nothing is guessed (192); a hold re-derives its claim and a bank-change ho
 
 - **Scores:** the sample month and made-up year score 1.00. That guards against regressions; it is not accuracy. `make finance-year` on a client's own year is the real test. No customer file has been read.
 - **Model:** only first decisions tested, on a local 7B model (11 of 13, 2026-12-12). The prompt changed on 2026-12-13 and has not been rerun; the hosted `chat` model not at all.
-- **Not built yet:** the "Next" rows above; jobs run from the host, not a container; nothing enforces a hold (the holds file is unread); no bank or QuickBooks connection; one client per workspace.
+- **Not built yet:** the "Next" rows above; "a second person" is the signed-in person of each conversation, not whoever approves (a tool cannot see the approver); nothing enforces a hold (the holds file is unread); no bank or QuickBooks connection; one client per workspace.

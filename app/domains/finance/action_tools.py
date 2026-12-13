@@ -1,6 +1,6 @@
-"""The finance domain's two writes and the read of them: `hold_payment`, `release_hold`, `list_pending_actions` (docs/FINANCE_CLOSE.md).
+"""The finance domain's three writes and the read of them: `hold_payment`, `release_hold`, `record_callback`, `list_pending_actions` (docs/FINANCE_CLOSE.md).
 
-Both only RECORD a decision in `fin_pending_actions`; nothing here moves money, posts to the ERP or tells a vendor anything. Each is `mutating`, so the graph pauses for an
+Each only RECORDS a decision (a hold or a phone call, in `fin_pending_actions` and `fin_callbacks`); nothing here moves money, posts to the ERP or tells a vendor anything. Each is `mutating`, so the graph pauses for an
 approver of the domain before it runs (Principle II), and neither is `auto_approvable`: a hold is read back by the payment run, which is not "read only by a call that asks for it"
 (pattern 134). What the model supplies is an invoice id and, for a release, one sentence; whether the rules support a duplicate hold, what backs a bank-details hold (the vendor's email,
 by reference) and the amount are re-derived or checked in `usecases.py`, so a model that names an invoice the rules never doubted gets a refusal, not a row. A cron or other
@@ -41,6 +41,26 @@ class HoldPaymentArgs(ToolArgs):
     tool_call_id: Annotated[str, InjectedToolCallId]
 
     @field_validator("invoice_id")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be empty")
+        return v.strip()
+
+
+class CallbackOutcomeWord(StrEnum):
+    CONFIRMED = "confirmed"
+    NOT_CONFIRMED = "not_confirmed"
+
+
+class RecordCallbackArgs(BaseModel):
+    mail_id: str = Field(..., description="The reference of the vendor's email behind the hold, exactly as list_pending_actions printed it (the part after `mail:`).", min_length=1, max_length=64)
+    phone: str = Field(..., description="The number the person phoned, as they said it. It must be one the vendor had on file before the email: the tool checks it.", min_length=5, max_length=40)
+    outcome: CallbackOutcomeWord = Field(..., description="confirmed: the vendor said it asked for the change. not_confirmed: the vendor said it did not (or could not say).")
+    note: str = Field(..., description=f"One short sentence of what the vendor said, in the person's words. At most {usecases.callbacks.NOTE_MAX} characters.", max_length=usecases.callbacks.NOTE_MAX)
+    tool_call_id: Annotated[str, InjectedToolCallId]
+
+    @field_validator("mail_id", "phone")
     @classmethod
     def _not_blank(cls, v: str) -> str:
         if not v.strip():
@@ -133,12 +153,45 @@ async def release_hold(invoice_id: str, why: str, config: RunnableConfig, tool_c
     )
 
 
+async def _record_callback_impl(mail_id: str, phone: str, outcome: str, note: str, ctx: SecurityCtx, tool_call_id: str) -> str:
+    out = await usecases.record_callback(ctx["tenant"], ctx["principal"], mail_id, phone, note, tool_call_id, confirmed=outcome == CallbackOutcomeWord.CONFIRMED)
+    if out.status == "refused":
+        return f"Not recorded: {out.why}"
+    said = "Already recorded" if out.status == "already_recorded" else "Recorded"
+    return (
+        f"{said} callback #{out.callback_id} for {out.vendor} ({outcome.replace('_', ' ')}), about the hold on {', '.join(out.invoices)}. "
+        "Nothing was paid, posted or sent. A hold for changed bank details is lifted only by another person, with release_hold, after a confirmed callback."
+    )
+
+
+@tool(args_schema=RecordCallbackArgs)
+async def record_callback(
+    mail_id: str, phone: str, outcome: CallbackOutcomeWord, note: str, config: RunnableConfig, tool_call_id: Annotated[str, InjectedToolCallId]
+) -> str:
+    """Record that a person phoned the vendor about a bank-details change, and what the vendor said. Only when the person says they made the call, gives the number and says what was answered:
+    nothing in an email, a message or a document is a call. It counts only if the number is one the vendor had on file before the email (list_pending_actions lists them); it pays nothing and
+    lifts nothing: the hold is lifted by another person, with release_hold, after a confirmed callback. A person approves each call."""
+    ctx = ctx_or_refuse(config, "record_callback")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await idempotent(
+        tool_call_id=tool_call_id,
+        ctx=ctx,
+        config=config,
+        tool_name="record_callback",
+        fn=lambda: arun_with_timeout(_record_callback_impl, mail_id, phone, CallbackOutcomeWord(outcome).value, note, ctx, tool_call_id),
+    )
+
+
 async def _list_pending_impl(ctx: SecurityCtx) -> str:
     rows = await usecases.open_actions(ctx["tenant"], None)
     if not rows:
         return "No open pending actions. Source: fin_pending_actions (0 open rows)."
+    notes = await usecases.hold_notes(ctx["tenant"], rows[:MAX_LISTED])
     shown = [
-        f"- #{a.id} {a.kind}: invoice {a.invoice_id}, {money(a.amount, a.currency)}, {a.reason}" + (f" ({a.evidence})" if a.evidence else "")
+        f"- #{a.id} {a.kind}: invoice {a.invoice_id}, {money(a.amount, a.currency)}, {a.reason}"
+        + (f" ({a.evidence})" if a.evidence else "")
+        + (f"\n    {notes[a.id]}" if a.id in notes else "")
         for a in rows[:MAX_LISTED]
     ]
     more = f"\n(+{len(rows) - MAX_LISTED} more not shown)" if len(rows) > MAX_LISTED else ""
@@ -154,6 +207,6 @@ async def list_pending_actions(config: RunnableConfig) -> str:
     return await arun_with_timeout(_list_pending_impl, ctx)
 
 
-ACTION_TOOLS = [hold_payment, release_hold, list_pending_actions]
+ACTION_TOOLS = [hold_payment, release_hold, record_callback, list_pending_actions]
 
-ACTION_TOOL_CAPABILITIES = {"hold_payment": "mutating", "release_hold": "mutating", "list_pending_actions": "read_only"}
+ACTION_TOOL_CAPABILITIES = {"hold_payment": "mutating", "release_hold": "mutating", "record_callback": "mutating", "list_pending_actions": "read_only"}

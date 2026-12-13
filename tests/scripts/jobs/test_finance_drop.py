@@ -12,7 +12,12 @@ from app.core import metrics
 from app.core.config import settings
 from app.core.system_runs import valid_ref
 from app.domains.finance import usecases
-from app.domains.finance.ports import action_store, ledger_store, payment_screen_store
+from app.domains.finance.ports import (
+    action_store,
+    callback_store,
+    ledger_store,
+    payment_screen_store,
+)
 from app.mailbox.watch import SignInRefusedError
 from app.ports.outbound import storage
 from app.ports.outbound.notify import team_channel
@@ -20,6 +25,7 @@ from scripts.jobs import finance_drop as drop
 from scripts.tools.finance_load import load
 from tests.conftest import metric_value
 from tests.fakes.actions import InMemoryActionStore
+from tests.fakes.callbacks import InMemoryCallbackStore
 from tests.fakes.documents import InMemoryObjectStore
 from tests.fakes.ledger import InMemoryLedgerStore
 from tests.fakes.payment_screen import InMemoryPaymentScreenStore
@@ -57,6 +63,7 @@ async def world(monkeypatch):
     with (
         ledger_store.overriding(InMemoryLedgerStore()),
         payment_screen_store.overriding(InMemoryPaymentScreenStore()),
+        callback_store.overriding(InMemoryCallbackStore()),
         action_store.overriding(InMemoryActionStore()),
         team_channel.overriding(channel),
         storage.object_store.overriding(files),
@@ -151,7 +158,7 @@ async def test_bills_and_the_vendor_list_go_in_and_are_told_as_counts(world):
     assert len(await ledger_store.get().invoices("ecorp")) == 5
     assert "Acme" in " ".join(await ledger_store.get().vendor_names("ecorp"))
     messages = sorted(n["message"] for n in channel.posted)
-    assert messages[0].startswith("Bill file bills-us.csv: 4 invoice(s) and 1 credit note(s) read, 5 new") and messages[1].startswith("Vendor list vendors.csv:")
+    assert messages[0].startswith("Bill file bills-us.csv: 4 invoice(s) and 1 credit note(s) read, 5 new") and messages[1].startswith("Vendor list vendors.csv: 2 vendor(s), 2 phone or email added.")
 
 
 async def test_a_batch_that_is_not_safe_starts_the_screening_run_and_the_notice_names_no_payee(world):
@@ -290,4 +297,21 @@ async def test_a_run_that_cannot_start_because_the_front_door_is_down_does_not_u
     assert moved == 1 and key not in files.objects and attempts == {} and len(starter.calls) == 1
     assert len(where(files, "done")) == 1 and where(files, "refused") == [], "the data is in, so the file is done, not refused"
     assert len(await ledger_store.get().bank_lines("ecorp", date(2030, 1, 1))) > 0 and len(channel.posted) == 1
+
+
+async def test_a_vendor_list_that_changes_a_phone_is_told_critical_by_count_and_names_the_vendor_only_beside_the_file(world):
+    files, channel = world
+    put(files, "vendors", "first.csv", VENDORS)
+    await run()
+    channel.posted.clear()
+    changed = VENDORS.replace(b"555-0100", b"555-9999")
+    put(files, "vendors", "second.csv", changed)
+
+    await run()
+
+    [notice] = channel.posted
+    assert notice["severity"] == "critical" and "1 vendor(s) now have a different phone or email" in notice["message"]
+    assert "Acme" not in notice["message"] and "555" not in notice["message"], "the count goes to the channel, the vendor beside the file"
+    [done] = [k for k in where(files, "done") if k.endswith("second.csv")]
+    assert b"changed: Acme Corp, Inc. (phone)" in files.objects[done + ".txt"]
 
