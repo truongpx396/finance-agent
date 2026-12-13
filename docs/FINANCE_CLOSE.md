@@ -26,7 +26,9 @@ QuickBooks and Xero already match the easy bank lines and close the month; this 
 |---|---|
 | Rules (pure code) | `app/domains/finance/rules/` |
 | Ledger and holds | `ports.py`, `store.py`, `postgres-init/39`, `40`, `43`, `45`, `46`, `47` |
-| Read tools | `reconciliation_summary`, `list_exceptions`, `find_duplicate_payments`, `vendor_position`, `screen_payment_batch`, `read_mail`, `count_similar_mail` |
+| Read tools | `reconciliation_summary`, `list_exceptions`, `find_duplicate_payments`, `vendor_position`, `screen_payment_batch`, `read_mail`, `count_similar_mail`, `search_docs` (the firm's own documents) |
+| Investigators | `vendor-change-investigator`, `exception-investigator` (`subagents/`): read-only specialists the playbooks send out in parallel; their figures are held to the same rule |
+| The public web (each call waits for a person) | `web_search`, `read_vendor_page` |
 | Writes (approved) | `hold_payment`, `release_hold`, `record_callback`; `list_pending_actions` reads them |
 | Jobs | `scripts/jobs/finance_jobs.py`: one container (`make finance-jobs-up`) that reads a drop folder in MinIO, runs the mail watcher and starts the daily check; the jobs it runs: `finance_drop.py`, `finance_daily_check.py`, `mail_watch.py`; `finance_batch_screen.py` for a batch by hand |
 | Data in | `make finance-statement`, `make finance-invoices`, `make finance-screen accounts ...`; `make finance-load` (sample, dev only) |

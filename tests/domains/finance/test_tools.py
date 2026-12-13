@@ -24,9 +24,10 @@ from app.domains.finance.tools import (
 from tests.domains.finance.conftest import CONFIG, NOVEMBER
 
 
-def test_every_finance_tool_only_reads_and_the_manifest_offers_it():
-    assert {t.name for t in TOOLS} == {"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position", "screen_payment_batch", "read_mail", "count_similar_mail"}
-    assert set(TOOL_CAPABILITIES.values()) == {"read_only"}
+def test_every_finance_tool_only_reads_except_the_two_that_reach_the_web_which_ask_and_the_manifest_offers_it():
+    assert {t.name for t in TOOLS} == {"reconciliation_summary", "list_exceptions", "find_duplicate_payments", "vendor_position", "screen_payment_batch", "read_mail", "count_similar_mail", "web_search", "read_vendor_page"}
+    assert {name for name, tier in TOOL_CAPABILITIES.items() if tier != "read_only"} == {"web_search", "read_vendor_page"}
+    assert TOOL_CAPABILITIES["web_search"] == TOOL_CAPABILITIES["read_vendor_page"] == "outward", "the query or the address goes to a third party, so every call waits for a person"
     assert {t.name for t in TOOLS} <= set(FINANCE_MANIFEST.allowed_tools)
     assert FINANCE_DOMAIN_PLUGIN.tool_capabilities()["skill_search"] == "read_only"
     assert FINANCE_MANIFEST.prefetch == "never"
