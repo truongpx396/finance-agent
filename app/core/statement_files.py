@@ -400,11 +400,13 @@ CSV_PRESETS: dict[str, SourceFormat] = {
     "us-short": SourceFormat(date="%m/%d/%y", decimal=".", thousands=","),  # 11/02/26, 1,234.50 (Chase card)
     "eu": SourceFormat(date="%d/%m/%Y", decimal=",", thousands="."),  # 02/11/2026, 1.234,50
     "eu-dash": SourceFormat(date="%d-%m-%Y", decimal=".", thousands=","),  # 02-11-2026, 1,234.50 (Wise)
+    "uk": SourceFormat(date="%d/%m/%Y", decimal=".", thousands=","),  # 02/11/2026, 1,234.50 (British banks, councils' spend files, Monzo)
+    "uk-short": SourceFormat(date="%d/%m/%y", decimal=".", thousands=","),  # 02/11/26, 1,234.50
     "de": SourceFormat(date="%d.%m.%Y", decimal=",", thousands="."),  # 02.11.2026, 1.234,50
     "de-short": SourceFormat(date="%d.%m.%y", decimal=",", thousands="."),  # 02.11.26, 1.234,50 (a Sparkasse export)
 }
 _NOT_BOOKED = {"pending", "reverted", "declined", "failed", "cancelled", "canceled", "rejected", "reserved", "vorgemerkt"}  # a state that says the money has not moved (Revolut, a German bank's "vorgemerkt")
-_TIME_OF_DAY = re.compile(r"[T\s]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*Z?$")  # "2024-06-09 11:58:22": the day is what a statement is kept by
+TIME_OF_DAY = re.compile(r"[T\s]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*Z?$")  # "2024-06-09 11:58:22": the day is what a statement is kept by
 _IN_WORDS, _OUT_WORDS = {"in", "credit", "cr", "c", "h"}, {"out", "debit", "dr", "d", "s"}  # H and S are Haben and Soll, a German bank's credit and debit
 _HEADER_SEARCH_ROWS = 40  # an export may open with an account summary (Bank of America's does) before the row of column names
 
@@ -503,7 +505,7 @@ def parse_statement_csv(text: str, options: CsvOptions) -> ParsedStatement:
             if cell.get("balance", "").strip():
                 negative, magnitude = _signed(cell["balance"])
                 balance = parse_amount(magnitude, currency, options.fmt, allow_zero=True) * (-1 if negative else 1)
-            posted = parse_date(_TIME_OF_DAY.sub("", cell["date"].strip()), options.fmt)
+            posted = parse_date(TIME_OF_DAY.sub("", cell["date"].strip()), options.fmt)
         except RowError as exc:
             unread.append((f"row {n}", str(exc)))
             continue
@@ -539,7 +541,7 @@ def parse_statement_csv(text: str, options: CsvOptions) -> ParsedStatement:
 # ---- by content --------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
-def _decode(raw: bytes) -> tuple[str, str]:
+def decode_text(raw: bytes) -> tuple[str, str]:
     """`(text, note)`: UTF-8 when it is, else Windows-1252 (what a bank's export on a desktop usually is) and the note says so."""
     try:
         return raw.decode("utf-8-sig"), ""
@@ -554,7 +556,7 @@ def parse_statement_file(name: str, raw: bytes, csv_options: CsvOptions | None =
     """By the content, not the name: `<` starts a camt.053, `:20:` an MT940, anything else is a CSV, which needs `csv_options` (a CSV does not say its account, currency or format)."""
     if raw.lstrip()[:1] == b"<":
         return parse_camt053(raw)
-    text, note = _decode(raw)
+    text, note = decode_text(raw)
     if re.search(r"^:20:", text, re.MULTILINE) or ("{4:" in text and ":20:" in text):
         parsed = parse_mt940(text)
     else:

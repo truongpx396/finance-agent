@@ -46,6 +46,10 @@ class StatementRefusedError(ValueError):
     """A statement that does not add up, or contradicts the one already on file; the message says how."""
 
 
+class LedgerFileRefusedError(ValueError):
+    """An invoice file that must not go in as it is (a vendor entered twice, or `--strict` with a row unread); the message says why. Nothing was stored."""
+
+
 class PeriodUnresolvedError(ValueError):
     """The period a figure was asked for cannot be settled: the ledger has no lines, a range was half given, or it lies outside every line. The message is for the person."""
 
