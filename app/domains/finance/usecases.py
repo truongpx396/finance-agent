@@ -70,6 +70,10 @@ from app.domains.finance.rules.statements import (
     chain_gaps,
     statement_refusal,
 )
+from app.domains.finance.run_trace import (
+    Traced as Traced,  # the statement traced back to the runs (pattern 199)
+)
+from app.domains.finance.run_trace import trace_period as trace_period
 from app.domains.finance.screen_report import (
     notice_text as notice_text,  # published with the screen's use cases: what a job tells the team
 )

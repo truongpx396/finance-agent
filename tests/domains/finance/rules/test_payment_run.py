@@ -198,9 +198,9 @@ def test_a_name_with_markup_is_escaped_and_the_file_reads_back_as_the_same_payme
     assert "&lt;GmbH&gt;" in xml and "<GmbH>" not in xml
     lines, unread = parse_batch("run.xml", xml.encode())
     assert unread == [] and [(ln.payee, ln.account, ln.amount, ln.currency, ln.reference) for ln in lines] == [
-        ("Acme & Sons <GmbH>", DE, Decimal("100.50"), "EUR", "INV-0001"),
-        ("Globex LLC", GB, Decimal("2000.00"), "USD", "INV-0002"),
-    ]
+        ("Acme & Sons <GmbH>", DE, Decimal("100.50"), "EUR", f"INV-0001 {_lines()[0].end_to_end_id}"),
+        ("Globex LLC", GB, Decimal("2000.00"), "USD", f"INV-0002 {_lines()[1].end_to_end_id}"),
+    ], "the remittance text is the invoice and the run's own reference: what a statement keeps, so the bank's line can be traced back"
 
 
 def test_a_payment_file_with_no_payment_is_not_written_and_a_currency_with_no_paying_account_is_a_bug_not_a_case():

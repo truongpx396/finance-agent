@@ -1,8 +1,9 @@
 """A finance ledger loaded with the seeded sample month, for the tests of the tools and the use cases."""
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 
+from app.core.config import settings
 from app.domains.finance import usecases
 from app.domains.finance.ports import (
     action_store,
@@ -102,4 +103,23 @@ def screen_store():
     fake = InMemoryPaymentScreenStore()
     with payment_screen_store.overriding(fake):
         yield fake
+
+
+DE = "DE89370400440532013000"
+GB = "GB82WEST12345698765432"
+NOW = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+
+
+@pytest.fixture
+async def ready(ledger, actions, callbacks, screen_store, runs, outbox, mailbox, monkeypatch):
+    """The seeded month, a paying account for USD and EUR, and the vendors' accounts on file (acme and umbrella, paid on them before)."""
+    monkeypatch.setattr(settings, "finance_payer_name", "Northbridge for Ecorp")
+    monkeypatch.setattr(settings, "finance_payer_accounts", f"EUR={DE}:COBADEFFXXX,USD={GB}")
+    monkeypatch.setattr(settings, "finance_drop_prefix", "finance-drop")
+    await usecases.import_vendor_accounts("ecorp", [("acme", "DE75512108001245126199", date(2026, 10, 15)), ("umbrella", "FR1420041010050500013M02606", date(2026, 10, 15))])
+    return outbox
+
+
+async def run(ids=("ERP-110",), due_by=None, now=NOW, by="controller"):
+    return await usecases.prepare_run("ecorp", by, list(ids), due_by, now=now)
 

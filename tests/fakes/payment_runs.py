@@ -1,7 +1,7 @@
 """A fake for `PaymentRunStore` (`app/domains/finance/ports.py`): each tenant's prepared runs in memory, with the SQL's rules (a run is kept under its digest, the same set of payments is one row,
 `in_flight` reads only runs prepared at or after the cut, one tenant never sees another's)."""
 from collections import defaultdict
-from datetime import datetime
+from datetime import date, datetime
 
 from app.domains.finance.ports import StoredRun
 
@@ -25,3 +25,7 @@ class InMemoryPaymentRunStore:
 
     async def run(self, tenant: str, run_id: str) -> StoredRun | None:
         return self.tenants[tenant].get(run_id)
+
+    async def runs_between(self, tenant: str, first: date, last: date) -> list[StoredRun]:
+        return sorted((r for r in self.tenants[tenant].values() if first <= r.execute_on <= last), key=lambda r: (r.execute_on, r.id))
+

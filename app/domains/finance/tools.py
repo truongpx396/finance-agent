@@ -39,6 +39,7 @@ from app.domains.finance.usecases import (
     reconcile_period,
     resolve_period,
     screen_stored,
+    trace_period,
 )
 from app.domains.shared.mail_tools import make_mail_tools
 from app.domains.shared.policy import ActionAllowlistPolicy
@@ -61,6 +62,7 @@ FINANCE_POLICY = ActionAllowlistPolicy(
             "prepare_payment_run",
             "web_search",
             "read_vendor_page",
+            "trace_payments",
             "release_hold",
             "list_pending_actions",
             "read_mail",
@@ -276,6 +278,48 @@ async def find_duplicate_payments(config: RunnableConfig, start: str | None = No
     return await arun_with_timeout(_find_duplicate_payments_impl, start, end, ctx)
 
 
+async def _trace_payments_impl(start: str | None, end: str | None, ctx: SecurityCtx) -> str:
+    period = await _period_of(ctx["tenant"], start, end)
+    if isinstance(period, str):
+        return period
+    got = await trace_period(ctx["tenant"], period.start, period.end)
+    t = got.trace
+    ref = sum(1 for x in t.traced if x.how == "reference")
+    out = [
+        period.line(),
+        (
+            f"Money out between {got.first} and {got.last}: {got.money_out} line(s). Traced to a payment run: {len(t.traced)} ({ref} by the run's reference, {len(t.traced) - ref} by amount and payee). "
+            f"Paid outside any run: {len(t.outside)}. Paid an amount the run did not ask for: {len(t.different)}. Paid twice under one reference: {len(t.twice)}. "
+            f"Run payments not seen on the bank: {len(t.unseen)}. Money out to someone who is not a vendor, not judged: {t.other_out}."
+        ),
+    ]
+    rows = [
+        f"- OUTSIDE {ln.id} | {ln.posted} | {money(ln.amount, ln.currency)} | to {ln.counterparty} | memo {ln.memo!r}: no run asked for it" for ln in t.outside[:MAX_LISTED]
+    ] + [
+        f"- DIFFERENT {x.bank.id} | {x.bank.posted} | {money(x.bank.amount, x.bank.currency)} | run {x.payment.run_id} asked {money(x.payment.line.amount, x.payment.line.currency)} for {x.payment.line.invoice_number}"
+        for x in t.different[:MAX_LISTED]
+    ] + [
+        f"- TWICE {x.bank.id} | {x.bank.posted} | {money(x.bank.amount, x.bank.currency)} | run {x.payment.run_id} asked for {x.payment.line.invoice_number} once" for x in t.twice[:MAX_LISTED]
+    ] + [
+        f"- NOT SEEN run {p.run_id} | {p.line.invoice_number} | {money(p.line.amount, p.line.currency)} | to {p.line.payee} | asked for {p.execute_on}" for p in t.unseen[:MAX_LISTED]
+    ]
+    if rows:
+        out.append(frame_untrusted("\n".join(rows)))
+    out.append(f"Source: fin_bank_lines ({got.money_out} money-out lines), fin_payment_runs, fin_payment_run_lines; every count is computed by the trace rules, none is estimated.")
+    return "\n".join(out)
+
+
+@tool(args_schema=PeriodArgs)
+async def trace_payments(config: RunnableConfig, start: str | None = None, end: str | None = None) -> str:
+    """Whether the money that left the bank in a period is money a payment run asked for: each money-out line is traced to a run's payment (by the reference the run wrote into the remittance text, or by
+    amount and payee when the bank dropped it) and the rest are counted: paid OUTSIDE any run, paid a different amount, paid twice, and run payments not seen on the bank. Use it for "did anything leave the
+    bank that we did not approve?" and first thing in a daily check."""
+    ctx = ctx_or_refuse(config, "trace_payments")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await arun_with_timeout(_trace_payments_impl, start, end, ctx)
+
+
 class VendorPositionArgs(BaseModel):
     vendor: str = Field(..., description="The vendor's name as written on an invoice or a bank statement.")
 
@@ -409,7 +453,7 @@ async def read_vendor_page(url: str, config: RunnableConfig, tool_call_id: Annot
 # waits for a person, who sees what would be sent.
 web_search = make_web_search_tool(FINANCE_POLICY, then_read_with="read_vendor_page")
 
-TOOLS = [reconciliation_summary, list_exceptions, find_duplicate_payments, vendor_position, screen_payment_batch, *_MAIL_TOOLS, web_search, read_vendor_page]
+TOOLS = [reconciliation_summary, list_exceptions, find_duplicate_payments, vendor_position, screen_payment_batch, trace_payments, *_MAIL_TOOLS, web_search, read_vendor_page]
 
 _OUTWARD = {"web_search", "read_vendor_page"}
 TOOL_CAPABILITIES = {t.name: ("outward" if t.name in _OUTWARD else "read_only") for t in TOOLS}

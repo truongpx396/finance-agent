@@ -452,3 +452,16 @@ async def test_a_run_cannot_have_a_line_with_no_account_or_a_non_positive_amount
             with pytest.raises(error):
                 await conn.execute(insert, [tenant, run_id, account, amount])
 
+
+async def test_the_runs_executing_in_a_range_are_found_whole_oldest_first_and_only_for_their_tenant(ledger):
+    tenant, other = _tenant(), _tenant()
+    now = datetime.now(UTC)
+    for run_id, day in (("aaaaaaaaaaaa", date(2026, 12, 15)), ("bbbbbbbbbbbb", date(2026, 12, 20)), ("cccccccccccc", date(2027, 1, 5))):
+        stored = _stored_run(run_id, now)
+        await ledger.record_run(tenant, StoredRun(run_id, "maya", now, day, stored.file_key, stored.lines, ()))
+
+    found = await ledger.runs_between(tenant, date(2026, 12, 1), date(2026, 12, 31))
+
+    assert [(r.id, len(r.lines)) for r in found] == [("aaaaaaaaaaaa", 1), ("bbbbbbbbbbbb", 1)]
+    assert await ledger.runs_between(other, date(2026, 1, 1), date(2028, 1, 1)) == []
+

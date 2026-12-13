@@ -92,9 +92,25 @@ async def _statement(tenant: str, name: str, raw: bytes) -> Outcome:
         return Outcome(detail=f"{len(check.statements)} statement(s) add up; every line was already on file, so nothing was added.")
     gaps = f"; {len(check.gaps)} gap(s) between statements (one may be missing)" if check.gaps else ""
     day: date = max(c.statement.end for c in check.statements)
+    traced = await usecases.trace_period(tenant, min(c.statement.start for c in check.statements), day)
+    t = traced.trace
+    problems = (
+        f" {len(t.outside)} payment(s) left the bank that no approved payment run asked for, {len(t.different)} for another amount than the run's and {len(t.twice)} twice."
+        if t.problems
+        else ""
+    )
     return Outcome(
-        detail="\n".join([f"{len(check.statements)} statement(s) add up; {added} line(s) added, {unchanged} already on file.", *check.gaps]),
-        notice=f"Statement file {name}: {len(check.statements)} statement(s) add up, {added} line(s) added, {unchanged} already on file{gaps}. A bank check was started.",
+        detail="\n".join(
+            [
+                f"{len(check.statements)} statement(s) add up; {added} line(s) added, {unchanged} already on file.",
+                *check.gaps,
+                *(f"outside any run: {ln.id} {ln.posted} {ln.amount} {ln.currency} to {ln.counterparty}" for ln in t.outside),
+                *(f"another amount than the run's: {x.bank.id} {x.bank.amount} {x.bank.currency}, run {x.payment.run_id} asked {x.payment.line.amount}" for x in t.different),
+                *(f"twice under one reference: {x.bank.id} {x.bank.amount} {x.bank.currency}, run {x.payment.run_id}" for x in t.twice),
+            ]
+        ),
+        notice=f"Statement file {name}: {len(check.statements)} statement(s) add up, {added} line(s) added, {unchanged} already on file{gaps}.{problems} A bank check was started.",
+        severity="critical" if t.problems else "info",
         run=(CHECK_PLAYBOOK, f"check-{day.isoformat()}-{hashlib.sha256(raw).hexdigest()[:8]}"),
     )
 

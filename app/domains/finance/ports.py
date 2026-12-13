@@ -237,6 +237,10 @@ class PaymentRunStore(Protocol):
 
     async def run(self, tenant: str, run_id: str) -> StoredRun | None: ...
 
+    async def runs_between(self, tenant: str, first: date, last: date) -> list[StoredRun]:
+        """Every run asking the bank to execute on a day from `first` to `last`, oldest first, with its lines: what a statement for those days is traced back to."""
+        ...
+
 
 payment_run_store: Slot[PaymentRunStore] = Slot("payment_run_store", PaymentRunStore)
 
