@@ -24,28 +24,21 @@ Code computes every figure, a model explains and proposes, and a person approves
 
 ## ▶️ Run the demo
 
-The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). What each part of the demo shows, and the problems planted in its data, are in [docs/DEMO.md](docs/DEMO.md).
+The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo is started by events, not commands: a file dropped in a folder, an email, a person's question, a bank statement. What runs, in what order, and what has and has not been checked is [docs/DEMO.md](docs/DEMO.md).
 
 ```bash
-# 1. The data and its problems. Needs only Python 3.13 and no services.
+# With no stack and no model (Python 3.13 only): the whole story's logic, through the real use cases.
 pip install -r requirements.txt
-python -m scripts.tools.finance_sample      # unreadable rows, an invoice entered twice, 102 lines decided, 13 for a person
+pytest tests/domains/finance/test_the_demo_story.py -q
+python -m scripts.tools.finance_statement --check scenarios/statements/german-mt940.sta   # a statement must foot, or it says how far off it is
 
-# 2. Ask the agent. Needs Docker and a model (see Quickstart below).
-cp .env.example .env && make up
-make finance-load TENANT=ecorp
-AGENT_WORKER_DOMAINS=finance make agent-worker   # keep running, then in a second terminal:
-make web-build && make serve                     # http://localhost:8000, pick the finance agent
-
-# 3. A bank statement must foot, and a year of them is scored. Needs only Python 3.13.
-python -m scripts.tools.finance_statement --check scenarios/statements/german-mt940.sta   # foots, or says how far off it is
-make finance-year ARGS=--synthetic               # 24 statement files, 322 lines, scored against known answers
-
-# 4. The ERP's bills are read one row per bill and nothing is guessed. Needs only Python 3.13.
-make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-us.csv --format us --currency USD"   # 4 invoices, 1 credit note, 1 row it will not read, 3 left out
+# The live demo: the containers do the work (see docs/DEMO.md, "Setup, once").
+make up-app && make front-door-up && make mail-demo-setup
+make finance-demo-files && make finance-demo-accounts && make finance-jobs-up
+#   then drop files in the MinIO console (http://localhost:9001), run `make mail-demo SCENARIO=13`, and talk to the agent on the web page.
 ```
 
-Ask: *Did we pay anyone twice between 2026-11-01 and 2026-11-30?* · *Give me today's worklist.* · *Hold the second copy of the invoice entered twice.*
+Ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Give me today's worklist.*
 
 ## 🎯 Why it is different
 
@@ -64,7 +57,7 @@ books ─► screen the payment run ─► (a person approves) ─► bank state
 | | |
 |---|---|
 | **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own · a bank-change hold lifted only after a recorded callback by a second person · investigators (subagents) that read the firm's own documents, with a web search behind a person · the payment run: a bank file with only the payments the screen found clean, and every payment out traced back to an approved run · the number check · tests for each |
-| **Next** | The end-to-end demo, run on the hosted model |
+| **Next** | The demo rehearsed on the hosted model · the creditor account carried through the statement readers (so a redirect is seen) · NACHA output · the approver's identity passed to the tools |
 | **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
 
 What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).

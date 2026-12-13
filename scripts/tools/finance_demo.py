@@ -1,0 +1,166 @@
+"""The demo's data and its made-up bank (docs/DEMO.md): `make finance-demo-files`, `finance-demo-accounts`, `finance-demo-bank`.
+
+A demo of a payment control needs a bank that pays what a run asked for and, once, something it did not. This makes both, from one place, so every number on the screen comes from the same data:
+
+- `files OUT_DIR` writes the vendor list and the bill export for the demo client (three vendors, PayStream among them: the vendor the mail demo's "we are changing our bank account" email is from).
+- `accounts --tenant T` records the accounts those vendors were last paid on (what a firm's payment history gives; an operator's act, never the agent's).
+- `bank RUN.xml --out statement.sta` reads the bank file a payment run wrote and writes the MT940 statement a bank would send for it: one money-out line per payment, carrying the run's reference in the
+  remittance text as a real bank does, plus any `--outside "Vendor=amount=memo"` payment nobody asked for. It foots by construction and the importer checks that it does.
+- `drop DIR` puts the files in the drop folder's inbox (the object store), where the finance jobs container picks them up; the MinIO console does the same by hand.
+
+Nothing here is a bank, a vendor or a real account: the names, numbers and IBANs are invented (the IBANs are the published test numbers).
+"""
+import argparse
+import asyncio
+from collections.abc import Sequence
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+from app.bootstrap import wire
+from app.core.config import settings
+from app.domains.finance.rules.payment_files import parse_batch
+from app.domains.finance.rules.payment_screen import normalize_account
+
+TENANT = "maildemo"  # the mail demo's tenant (scenarios/mail/world.yaml): the watcher, the finance jobs and the ledger must agree
+CURRENCY = "EUR"
+ACCOUNT_IBAN = "DE02120300000000202051"  # the client's own account, the one the demo pays from (FINANCE_PAYER_ACCOUNTS=EUR=DE02120300000000202051)
+
+# vendor, the name its bills carry, the names a bank may print, phone, email, the account it was last paid on
+VENDORS = (
+    ("PayStream", "PayStream Ltd", "+44 20 7946 0100", "accounts@paystream.example", "DE89370400440532013000"),
+    ("Marlowe Print", "Marlowe Print GmbH", "+49 30 5557 0101", "ar@marlowe-print.example", "GB82WEST12345698765432"),
+    ("Hollis Freight", "Hollis Freight SA", "+33 1 5555 0102", "billing@hollis-freight.example", "FR1420041010050500013M02606"),
+)
+# id, vendor, number, amount, issued, due. B-5003 is PayStream's first bill entered a second time, as the ERP lets happen.
+BILLS = (
+    ("B-5001", "PayStream", "INV-5001", "1240.00", "2026-11-20", "2026-12-12"),
+    ("B-5002", "PayStream", "INV-5002", "860.50", "2026-11-25", "2026-12-15"),
+    ("B-5003", "PayStream", "5001", "1240.00", "2026-11-21", "2026-12-12"),
+    ("B-7710", "Marlowe Print", "INV-7710", "420.00", "2026-11-27", "2026-12-14"),
+    ("B-3302", "Hollis Freight", "INV-3302", "2300.00", "2026-11-22", "2026-12-10"),
+)
+LAST_PAID = date(2026, 10, 15)
+
+
+def vendors_csv() -> str:
+    rows = ["Vendor,Company,Phone,Email", *(f'"{v}","{company}","{phone}","{email}"' for v, company, phone, email, _ in VENDORS)]
+    return "\n".join(rows) + "\n"
+
+
+def bills_csv() -> str:
+    rows = ["id,vendor,number,amount,issued,due", *(",".join(f'"{c}"' for c in bill) for bill in BILLS)]
+    return "\n".join(rows) + "\n"
+
+
+def accounts() -> list[tuple[str, str, date | None]]:
+    """`(vendor, account, last paid)` as `usecases.import_vendor_accounts` takes them."""
+    return [(vendor, normalize_account(iban), LAST_PAID) for vendor, _, _, _, iban in VENDORS]
+
+
+def _mt940_field(text: str, size: int = 27) -> list[str]:
+    return [text[i : i + size] for i in range(0, len(text), size)] or [""]
+
+
+def _comma(amount: Decimal) -> str:
+    return f"{amount:.2f}".replace(".", ",")
+
+
+def bank_statement(payments: Sequence[tuple[str, Decimal, str]], *, day: date, opening: Decimal = Decimal("25000.00"), account: str = ACCOUNT_IBAN) -> str:
+    """The MT940 statement a bank would send for `day`: `(payee, amount, remittance text)` money out, each as a German `?NN` line (the layout the reader already takes). The closing balance is the opening
+    less what went out, so the statement foots, and a statement that did not foot would be refused by the importer, which is the point of it."""
+    opened = day - timedelta(days=1)
+    lines = [":20:DEMOBANK", f":25:{account[4:12]}/{account[12:]}", ":28C:0/1", f":60F:C{opened:%y%m%d}{CURRENCY}{_comma(opening)}"]
+    total = Decimal(0)
+    for n, (payee, amount, remittance) in enumerate(payments, start=1):
+        total += amount
+        purpose = _mt940_field(f"SVWZ+{remittance}")
+        sub = ["?00ONLINE-UEBERWEISUNG", "?20EREF+NOTPROVIDED", *(f"?{21 + i}{part}" for i, part in enumerate(purpose[:8])), f"?32{payee[:27]}"]
+        lines += [f":61:{day:%y%m%d}{day:%m%d}D{_comma(amount)}NTRFNONREF", f":86:{100 + n}" + "".join(sub)]
+    lines += [f":62F:C{day:%y%m%d}{CURRENCY}{_comma(opening - total)}", "-"]
+    return "\n".join(lines) + "\n"
+
+
+def payments_of_run(raw: bytes) -> list[tuple[str, Decimal, str]]:
+    """The payments a run's bank file asked for, as the bank would book them: `(payee, amount, remittance text)`. Read back through the same reader the screen uses."""
+    lines, unread = parse_batch("run.xml", raw)
+    if unread:
+        raise ValueError(f"the run file has {len(unread)} row(s) the reader could not use")
+    return [(ln.payee, ln.amount, ln.reference) for ln in lines]
+
+
+def parse_outside(entries: Sequence[str]) -> list[tuple[str, Decimal, str]]:
+    out = []
+    for entry in entries:
+        payee, _, rest = entry.partition("=")
+        amount, _, memo = rest.partition("=")
+        if not payee.strip() or not amount.strip():
+            raise SystemExit(f'--outside takes "Vendor=amount=memo": {entry!r} is not that')
+        out.append((payee.strip(), Decimal(amount), memo.strip() or "URGENT"))
+    return out
+
+
+def _write_files(out_dir: Path) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
+    for name, text in (("vendors.csv", vendors_csv()), ("bills.csv", bills_csv())):
+        path = out_dir / name
+        path.write_text(text, encoding="utf-8")
+        written.append(path)
+    return written
+
+
+async def _accounts(tenant: str) -> int:
+    from app.domains.finance import usecases
+
+    wire()
+    added, _problems = await usecases.import_vendor_accounts(tenant, accounts())
+    return added
+
+
+def _drop(directory: Path) -> list[str]:
+    from app.ports.outbound import storage
+
+    wire()
+    store = storage.object_store.get()
+    kinds = {"vendors.csv": "vendors", "bills.csv": "bills"}
+    put = []
+    for path in sorted(directory.iterdir()):
+        kind = kinds.get(path.name) or ("statements" if path.suffix in {".sta", ".mt940"} else "batches" if path.name.startswith("batch") else None)  # a run's own bank file (`.xml`) is not dropped back as a batch
+        if kind is None:
+            continue
+        key = f"{settings.finance_drop_prefix.strip('/')}/inbox/{kind}/{path.name}"
+        store.upload_bytes(key, path.read_bytes())
+        put.append(key)
+    return put
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    files = sub.add_parser("files", help="write vendors.csv and bills.csv for the demo client")
+    files.add_argument("out_dir", type=Path)
+    acc = sub.add_parser("accounts", help="record the accounts the demo vendors were last paid on (needs Postgres)")
+    acc.add_argument("--tenant", default=TENANT)
+    bank = sub.add_parser("bank", help="write the statement a bank would send for a payment run, plus any payment nobody asked for")
+    bank.add_argument("run_file", type=Path, help="the bank file a payment run wrote (pain.001)")
+    bank.add_argument("--day", type=date.fromisoformat, required=True, help="the day the bank booked it, YYYY-MM-DD")
+    bank.add_argument("--outside", action="append", default=[], help='a payment no run asked for: "Vendor=amount=memo" (repeatable)')
+    bank.add_argument("--out", type=Path, required=True)
+    drop = sub.add_parser("drop", help="put the files in a directory into the drop folder's inbox (needs the object store)")
+    drop.add_argument("directory", type=Path)
+    args = parser.parse_args(argv)
+    if args.command == "files":
+        print("\n".join(str(p) for p in _write_files(args.out_dir)))
+    elif args.command == "accounts":
+        print(f"{asyncio.run(_accounts(args.tenant))} account(s) recorded for {args.tenant}")
+    elif args.command == "bank":
+        payments = payments_of_run(args.run_file.read_bytes()) + parse_outside(args.outside)
+        args.out.write_text(bank_statement(payments, day=args.day), encoding="utf-8")
+        print(f"{args.out}: {len(payments)} payment(s) out, {sum(p[1] for p in payments)} {CURRENCY}")
+    else:
+        print("\n".join(_drop(args.directory)) or "nothing to drop")
+
+
+if __name__ == "__main__":
+    main()

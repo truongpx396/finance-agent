@@ -20,6 +20,14 @@ finance-year:  ## The one-year test: a year of statement files scored against th
 	python -m scripts.tools.finance_year $(ARGS)
 finance-screen:  ## Screen a payment batch before it goes to the bank; writes nothing, exit 1 when it is not safe: ARGS="--tenant ecorp check batch.csv" (also `accounts import|verify|paid|list`); needs `make up`
 	python -m scripts.tools.finance_screen $(ARGS)
+finance-demo-files:  ## Write the demo client's vendors.csv and bills.csv (docs/DEMO.md): OUT=dir, default var/finance-demo
+	python -m scripts.tools.finance_demo files $(or $(OUT),var/finance-demo)
+finance-demo-accounts:  ## Record the accounts the demo vendors were last paid on, as a firm's payment history does (TENANT=maildemo); needs `make up`
+	python -m scripts.tools.finance_demo accounts --tenant $(or $(TENANT),maildemo)
+finance-demo-bank:  ## The made-up bank: the statement for a payment run's file, plus any payment nobody asked for: ARGS='run.xml --day 2026-12-15 --out var/finance-demo/dec15.sta --outside "PayStream=1240.00=URGENT"'
+	python -m scripts.tools.finance_demo bank $(ARGS)
+finance-demo-drop:  ## Put the files in DIR (default var/finance-demo) into the drop folder's inbox, as the MinIO console would; needs `make up`
+	python -m scripts.tools.finance_demo drop $(or $(DIR),var/finance-demo)
 
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
 	python -m scripts.jobs.tool_call_dedup_sweep

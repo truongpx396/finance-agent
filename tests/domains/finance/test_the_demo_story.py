@@ -1,0 +1,111 @@
+"""The demo, end to end, with no model (docs/DEMO.md): the logic every step of the story depends on, run through the real use cases over the in-memory stores.
+
+What a model does in the demo (reads the email, sends the investigators out, explains) is not here and has not been rehearsed. What is here is everything that must be true under it: the files load, a forged
+"new bank details" email holds PayStream's invoices, a payment run leaves them out, a vendor who says it did not ask keeps the hold in place, a payment someone makes by hand anyway is found on the next
+statement, and the numbers on screen are the ones this prints."""
+from datetime import UTC, date, datetime
+
+import pytest
+
+from app.core.config import settings
+from app.domains.finance import usecases
+from app.domains.finance.rules.ledger_files import InvoiceOptions
+from app.domains.finance.rules.reconciliation import find_duplicate_invoices
+from app.domains.finance.rules.statement_files import CSV_PRESETS
+from scripts.tools import finance_demo as demo
+from tests.domains.finance.conftest import confirm_by_phone
+
+EMAIL_AT = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
+FIRST_LOAD = datetime(2026, 9, 1, tzinfo=UTC)
+RUN_DAY = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+T = "ecorp"
+
+
+@pytest.fixture
+async def story(actions, callbacks, screen_store, runs, outbox, mailbox, monkeypatch):
+    """The demo client's books: vendors with phones, five bills, the accounts they were last paid on, a paying account, and the forged email."""
+    from app.domains.finance.ports import ledger_store
+    from tests.fakes.ledger import InMemoryLedgerStore
+
+    monkeypatch.setattr(settings, "finance_payer_name", "Orbitly")
+    monkeypatch.setattr(settings, "finance_payer_accounts", f"EUR={demo.ACCOUNT_IBAN}")
+    monkeypatch.setattr(settings, "finance_drop_prefix", "finance-drop")
+    mailbox.seed(T, "VB-1", category="vendor_billing", sender="dana.okafor@paystream.example", received_at=EMAIL_AT)
+    with ledger_store.overriding(InMemoryLedgerStore()):
+        await usecases.import_vendor_contacts(T, "vendors.csv", demo.vendors_csv().encode(), FIRST_LOAD)  # the phones, on file since the first load, long before the email
+        await usecases.import_vendor_file(T, "vendors.csv", demo.vendors_csv().encode())  # the names (and the same phones again: nothing new)
+        await usecases.import_invoice_file(T, "bills.csv", demo.bills_csv().encode(), options=InvoiceOptions(fmt=CSV_PRESETS["iso"], currency="EUR"))
+        await usecases.import_vendor_accounts(T, demo.accounts())
+        yield
+
+
+async def hold_paystream() -> list[str]:
+    """What the bank-change playbook does for every unpaid PayStream invoice: a hold that names the email."""
+    held = []
+    for n, invoice in enumerate(("B-5001", "B-5002", "B-5003"), start=1):
+        out = await usecases.hold_payment(T, "finance-run", invoice, "bank_details_changed", f"hold-{n}", "VB-1")
+        assert out.status == "recorded", out.why
+        held.append(invoice)
+    return held
+
+
+async def test_the_files_load_into_the_books_the_way_the_demo_says(story):
+    from app.domains.finance.ports import callback_store, ledger_store
+
+    invoices = await ledger_store.get().invoices(T)
+    contacts = await callback_store.get().contacts(T, "PayStream")
+
+    assert sorted(i.id for i in invoices) == ["B-3302", "B-5001", "B-5002", "B-5003", "B-7710"]
+    assert {c.value for c in contacts if c.kind == "phone"} == {"+442079460100"} and all(c.baseline for c in contacts)
+    assert [(g[0].id, g[1].id) for g in find_duplicate_invoices(invoices)] == [("B-5001", "B-5003")], "PayStream's first bill was entered twice (`INV-5001` and `5001`)"
+
+
+async def test_the_forged_email_holds_paystreams_invoices_and_the_run_leaves_them_out_while_paying_the_others(story):
+    held = await hold_paystream()
+
+    out = await usecases.prepare_run(T, "controller", [], date(2026, 12, 15), now=RUN_DAY)
+
+    assert out.status == "prepared" and sorted(ln.invoice_id for ln in out.lines) == ["B-3302", "B-7710"]
+    assert {x.invoice_id for x in out.left_out} == set(held), "all three held invoices are left out, each for its own reason"
+    assert all("on hold" in x.why and "bank_details_changed" in x.why for x in out.left_out)
+    assert {k: str(v) for k, v in out.totals.items()} == {"EUR": "2720.00"}
+
+
+async def test_a_vendor_who_says_it_did_not_ask_keeps_the_hold_and_nobody_can_lift_it_alone(story):
+    await hold_paystream()
+
+    none_yet = await usecases.release_hold(T, "sam", "B-5001", "looks fine")
+    await confirm_by_phone("maya", "VB-1", "+44 20 7946 0100", confirmed=False)
+    refused = await usecases.release_hold(T, "sam", "B-5001", "looks fine")
+    wrong_number = await confirm_by_phone("maya", "VB-1", "+44 7700 900123")
+
+    assert none_yet.status == "refused" and "record_callback" in none_yet.why
+    assert refused.status == "refused" and "did not ask for this change" in refused.why
+    assert wrong_number.status == "refused" and "not one the vendor has on file" in wrong_number.why
+    assert await usecases.held_invoice_ids(T) == {"B-5001", "B-5002", "B-5003"}
+
+
+async def test_the_other_branch_a_confirmed_call_by_one_person_lets_another_lift_a_hold_and_the_next_run_pays_it(story):
+    await hold_paystream()
+    await confirm_by_phone("maya", "VB-1", "+44 20 7946 0100", confirmed=True)
+
+    by_the_same = await usecases.release_hold(T, "maya", "B-5002", "confirmed by phone")
+    released = await usecases.release_hold(T, "sam", "B-5002", "confirmed by phone")
+    again = await usecases.prepare_run(T, "controller", ["B-5002"], None, now=RUN_DAY)
+
+    assert by_the_same.status == "refused" and "second person" in by_the_same.why and released.status == "released"
+    assert again.status == "prepared" and [ln.invoice_id for ln in again.lines] == ["B-5002"]
+
+
+async def test_a_payment_made_by_hand_anyway_is_found_on_the_next_statement_and_the_runs_own_payments_are_traced(story, outbox):
+    await hold_paystream()
+    prepared = await usecases.prepare_run(T, "controller", [], date(2026, 12, 15), now=RUN_DAY)
+    statement = demo.bank_statement(demo.payments_of_run(outbox.objects[prepared.file_key]) + demo.parse_outside(["PayStream=1240.00=URGENT"]), day=date(2026, 12, 15))
+
+    checked, results = await usecases.import_statement_file(T, "dec15.sta", statement.encode())
+    got = await usecases.trace_period(T, date(2026, 12, 15), date(2026, 12, 15))
+
+    assert checked.ok and results[0].lines_added == 3
+    assert sorted(t.payment.line.invoice_id for t in got.trace.traced) == ["B-3302", "B-7710"] and {t.how for t in got.trace.traced} == {"reference"}
+    assert [(ln.counterparty, str(ln.amount)) for ln in got.trace.outside] == [("PayStream", "1240.00")], "the hold stopped the run, and someone paid PayStream by hand: this is the line the control exists to find"
+    assert got.trace.problems == 1 and got.money_out == 3
