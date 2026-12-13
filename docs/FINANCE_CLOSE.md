@@ -28,7 +28,7 @@ QuickBooks and Xero already match the easy bank lines and close the month; this 
 | Ledger and holds | `ports.py`, `store.py`, `postgres-init/39`, `40`, `43`, `45`, `46` |
 | Read tools | `reconciliation_summary`, `list_exceptions`, `find_duplicate_payments`, `vendor_position`, `screen_payment_batch`, `read_mail`, `count_similar_mail` |
 | Writes (approved) | `hold_payment`, `release_hold`; `list_pending_actions` reads them |
-| Jobs | `scripts/jobs/finance_nightly_close.py` (daily check), `finance_batch_screen.py`, `mail_watch.py` |
+| Jobs | `scripts/jobs/finance_daily_check.py`, `finance_batch_screen.py`, `mail_watch.py` |
 | Data in | `make finance-statement`, `make finance-invoices`, `make finance-screen accounts ...`; `make finance-load` (sample, dev only) |
 
 Guards: an answer states only figures a tool returned (pattern 180); the period is code's (187); a statement must foot (191); an invoice file is read only

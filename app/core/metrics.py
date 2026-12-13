@@ -612,13 +612,26 @@ agent_mail_watch_runs_total = Counter(
     ["outcome"],
 )  # outcome: ok | source_failed | signin_refused | start_refused | not_configured
 
-agent_finance_close_runs_total = Counter(
-    "agent_finance_close_runs_total",
-    "Starts of the nightly bank close (scripts/jobs/finance_nightly_close.py, docs/FINANCE_CLOSE.md) by outcome, with the weekly review's words: `started` made the day's run, "
+agent_finance_check_runs_total = Counter(
+    "agent_finance_check_runs_total",
+    "Starts of the daily bank check (scripts/jobs/finance_daily_check.py, docs/FINANCE_CLOSE.md) by outcome, with the weekly review's words: `started` made the day's run, "
     "`already_started` found it (a rerun for the same day), `limit` was the tenant's cap on runs that wait for people, `forbidden` and `rejected` are a setting an operator must fix, "
     "`failed` did not get an answer from the API, `signin_refused` could not sign in, `not_configured` has no tenant or no service account",
     ["outcome"],
 )  # outcome: started | already_started | limit | forbidden | rejected | failed | signin_refused | not_configured
+
+agent_finance_drop_files_total = Counter(
+    "agent_finance_drop_files_total",
+    "Files the finance drop folder (scripts/jobs/finance_drop.py) handled, by kind (statements, bills, vendors, batches) and outcome: `done` went in, `refused` is the file's own fault and was moved to "
+    "refused/ with the reason, `failed` is a try that did not finish for a reason that is not the file's (the file stays and is tried again, up to three times)",
+    ["kind", "outcome"],
+)  # kind: statements | bills | vendors | batches | unknown; outcome: done | refused | failed
+
+agent_finance_jobs_errors_total = Counter(
+    "agent_finance_jobs_errors_total",
+    "Passes of one task of the finance-jobs loop (scripts/jobs/finance_jobs.py) that raised or timed out, by task (drop, mail, check). The loop goes on with the others and tries again at the next tick",
+    ["task"],
+)  # task: drop | mail | check
 
 agent_mail_review_runs_total = Counter(
     "agent_mail_review_runs_total",

@@ -63,7 +63,7 @@ books ─► screen the payment run ─► (a person approves) ─► bank state
 
 | | |
 |---|---|
-| **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, nightly or on request · the number check · tests for each |
+| **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own · the number check · tests for each |
 | **Next** | Finance jobs in a container, started by events · a release that needs a recorded callback · investigation by subagents with document and web search · the bank file written with only safe payments · every payment out traced back to an approved run |
 | **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
 
@@ -126,7 +126,7 @@ make finance-invoices ARGS="--check --invoices bills.csv --currency USD --format
 make finance-statement ARGS="--check nov.sta"      # read a bank statement file (MT940, camt.053, CSV) and say whether it foots: no database, nothing stored (drop --check and add --tenant ecorp to import it)
 make finance-year ARGS=--synthetic                  # the one-year test on a made-up year; on your own: ARGS="--statements *.sta *.xml --invoices inv.csv --vendors v.csv --answers a.csv"
 make finance-batch ARGS="batch.csv --by maya --dry-run"  # the same, for the team: keeps it, tells Slack and the web client, starts the screening run (drop --dry-run)
-make finance-close ARGS=--dry-run                   # what the daily bank check would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
+make finance-check ARGS=--dry-run                   # what the daily bank check would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
 make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent
 # or the terminal:  AGENT_DOMAIN=finance make chat

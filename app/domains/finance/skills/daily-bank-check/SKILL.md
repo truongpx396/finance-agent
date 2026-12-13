@@ -1,13 +1,13 @@
 ---
 name: daily-bank-check
-description: The daily bank check, and the worklist a person asks for any day. It reconciles the month so far, finds payments made twice and invoices entered twice, holds the later copies so the payment run skips them, and leaves the controller one worklist. Use for the system run whose reference is close-YYYY-MM-DD, and for "what needs a person", "where do we stand", "give me the worklist" or "reconcile November".
+description: The daily bank check, and the worklist a person asks for any day. It reconciles the month so far, finds payments made twice and invoices entered twice, holds the later copies so the payment run skips them, and leaves the controller one worklist. Use for the system run whose reference is check-YYYY-MM-DD or check-YYYY-MM-DD-<id>, and for "what needs a person", "where do we stand", "give me the worklist" or "reconcile November".
 ---
 
 # Daily bank check
 
 A check reports and proposes. It posts nothing and pays nothing; every hold it proposes waits for an approver of the finance domain.
 
-1. **The period.** In a system run the reference reads `close-YYYY-MM-DD`: the period is the first day of that month through that day. In a chat, use the dates the person gave; if they gave none, pass null for both days of every call (the tools use the month so far and print it as their first line, "Period: ..."; say which period that is). Never pick a month or a year yourself. Write dates as YYYY-MM-DD.
+1. **The period.** In a system run the reference reads `check-YYYY-MM-DD` (the daily check) or `check-YYYY-MM-DD-<id>` (a statement file landed): the period is the first day of that date's month through that day. In a chat, use the dates the person gave; if they gave none, pass null for both days of every call (the tools use the month so far and print it as their first line, "Period: ..."; say which period that is). Never pick a month or a year yourself. Write dates as YYYY-MM-DD.
 2. **Read in ONE step, so the reads run together**, with the same period in each call: `reconciliation_summary` once, `find_duplicate_payments`, `list_exceptions` with kind `unmatched`, `list_exceptions` with kind `partial`, and `list_pending_actions` (it takes no arguments and lists the open holds).
 3. **Where it stands.** Give the counts, the amount in unmatched and duplicate lines and the rows excluded, exactly as returned. Never add up or compare amounts yourself, and never put two currencies together.
 4. **Paid twice** first, because that money has gone: each payment `find_duplicate_payments` lists, with the first payment it names. "Possibly a second payment of it" stays "possibly": a person confirms with the bank before anything is recovered. Then **entered twice**: in each group of invoices, the first listed is the original and the later ones are the copies.

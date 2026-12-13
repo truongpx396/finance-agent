@@ -4,6 +4,7 @@ Values are read from the environment / .env. A single `Settings` instance is
 created and its fields are also re-exported as module constants so existing
 imports (`from app.core.config import QDRANT_URL`) keep working.
 """
+import re
 from decimal import Decimal
 from typing import Literal
 from urllib.parse import urlsplit
@@ -535,6 +536,10 @@ class Settings(BillingSettings):
     # staff and turns the check off, so a deployment with no customers behaves as before; set it before a customer can sign in. Not applied in header mode, nor to a
     # registered platform's user, whose domains the front door already limits (specs/026).
     staff_roles: str = ""
+    # The domains this deployment shows at all (docs/ACCESS_PATTERNS.md 194): a name outside the list is not in the runtime card and an `X-Domain` naming it is refused like an unknown one. Empty
+    # (the default) shows every registered domain. A deployment built for one use sets it (the finance demo: `finance`), so a person never lands in an example assistant. It hides, it does not
+    # remove: the code stays registered, and the worker pool that serves a domain is `AGENT_WORKER_DOMAINS`'.
+    enabled_domains: str = ""
     # Whether the staff support domain also reads what was published for customers (the documents tagged for `support-public`). On by default: the people who answer the
     # customer's escalation should see the same pages the customer's agent quoted.
     support_sees_public_knowledge: bool = True
@@ -555,6 +560,25 @@ class Settings(BillingSettings):
 
     # The finance payment-control assistant (docs/FINANCE_CLOSE.md). A hold only blocks, but a model that proposes dozens in a day is wrong or manipulated, and each one stops a vendor being paid.
     finance_max_holds_per_day: int = Field(default=25, ge=1)  # per tenant and person: holds proposed in the last 24 hours (released ones count); over it a hold is refused until a person raises it
+
+    # The finance-jobs container (scripts/jobs/finance_jobs.py): one loop that reads the drop folder, runs the mail watcher and starts the daily bank check, for the tenant `MAIL_WATCH_TENANT` names.
+    finance_jobs_tick_seconds: int = Field(default=10, ge=1)  # how often the loop looks at the drop folder; a file waits at most this long
+    finance_jobs_mail_every_seconds: int = Field(default=300, ge=0)  # one mail-watcher pass this often; 0 leaves the mail to the host's cron
+    finance_jobs_daily_at: str = "01:30"  # UTC, HH:MM: the daily bank check for yesterday starts at the first tick after it; empty leaves it to the host's cron
+    # The drop folder: a file put under `<prefix>/inbox/<kind>/` in the object store (kind: statements, bills, vendors, batches) is read, stored and told to the team, then moved to `done/` or `refused/`.
+    finance_drop_prefix: str = "finance-drop"
+    finance_drop_format: str = "iso"  # how a CSV file writes dates and numbers (a preset of statement_files.CSV_PRESETS: us, uk, eu, de, iso, ...); an MT940 or camt.053 file says it itself
+    finance_drop_currency: str = ""  # the currency of a CSV's amounts when the file has no currency column: a CSV statement needs it, a bill file may do without
+    finance_drop_account: str = "main"  # the ledger's name for the account of a CSV statement, which names none
+
+    @field_validator("finance_jobs_daily_at")
+    @classmethod
+    def _the_daily_check_time_is_a_time(cls, value: str) -> str:
+        # The message names the variable, never its value (pattern 59).
+        value = value.strip()
+        if value and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value):
+            raise ValueError("FINANCE_JOBS_DAILY_AT must be a time of day, HH:MM in UTC (e.g. 01:30), or empty")
+        return value
 
     # The team mailbox (specs/033): a watcher (`make mail-watch`) that triages a shared inbox and starts a system run, through the API, for each message the team must decide.
     # Off until MAIL_WATCH_TENANT is set. It reads one mailbox for one tenant, and acts as a service account: a Casdoor user of that tenant holding a SYSTEM_RUN_ROLES role.
