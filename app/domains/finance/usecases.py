@@ -13,7 +13,7 @@ period, worked out here from the signed-off months. The model never picks a year
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -31,9 +31,11 @@ from app.core.reconciliation import (
     invoice_states,
     reconcile,
 )
+from app.core.statement_files import CsvOptions
 from app.core.statements import (
     PeriodState,
     Statement,
+    chain_gaps,
     month_bounds,
     months_between,
     oldest_open_month,
@@ -45,6 +47,7 @@ from app.domains.finance.export import HoldRow, holds_csv
 from app.domains.finance.ports import (
     ImportResult,
     PendingAction,
+    PeriodClosedError,
     PeriodStateError,
     PeriodUnresolvedError,
     StatementRefusedError,
@@ -76,6 +79,13 @@ from app.domains.finance.screening import (
 )
 from app.domains.finance.screening import (
     verify_vendor_account as verify_vendor_account,  # the payment-batch screen (pattern 190), published here with the other use cases
+)
+from app.domains.finance.statement_import import (
+    CheckedStatement as CheckedStatement,  # a statement file (pattern 191), read and checked before it is stored
+)
+from app.domains.finance.statement_import import FileCheck as FileCheck
+from app.domains.finance.statement_import import (
+    check_statement_file as check_statement_file,
 )
 from app.ports.outbound import mail
 
@@ -150,6 +160,25 @@ async def import_statement(
     if reason is not None:
         raise StatementRefusedError(reason)
     return await ledger_store.get().import_statement(tenant, statement, lines)
+
+
+async def import_statement_file(
+    tenant: str, name: str, raw: bytes, accounts: Mapping[str, str] | None = None, csv_options: CsvOptions | None = None
+) -> tuple[FileCheck, list[ImportResult]]:
+    """A statement file goes in only when every statement in it foots (`check_statement_file`): one that does not sends the whole file back and nothing is stored. The statements are then
+    stored one after the other, each atomically; a refusal by the store part-way (a month already signed off, a different statement already on file for the account and day) says how many
+    went in first, and importing the file again is harmless because a line is keyed by the bank's own id."""
+    check = check_statement_file(name, raw, accounts, csv_options)
+    if not check.ok:
+        raise StatementRefusedError("; ".join(check.refusals()))
+    results: list[ImportResult] = []
+    for done, checked in enumerate(check.statements):
+        try:
+            results.append(await import_statement(tenant, checked.statement, list(checked.lines)))
+        except (StatementRefusedError, PeriodClosedError) as exc:
+            raise type(exc)(f"{exc} ({done} of {len(check.statements)} statements in the file were stored before this one; importing the file again is harmless)") from None
+    on_file = chain_gaps(await ledger_store.get().statements(tenant))  # against every statement on file, not only this file's: a month imported out of order joins up once its neighbours are in
+    return replace(check, gaps=tuple(on_file)), results
 
 
 _MONTH = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")

@@ -1,25 +1,28 @@
 """Reading a payment file into the lines `payment_screen.screen_batch` checks: a CSV a person or an AP tool exports, or an ISO 20022 `pain.001` credit-transfer file.
 
-The standard library plus `defusedxml` for the XML (it is the parser the SAST rule asks for, and it refuses a document type declaration itself). A row that cannot be read is *reported* with its position, never repaired or skipped silently (`unread`): a batch with one is not safe, because a payment
+The standard library, and `xml_read` for the XML (`defusedxml`, which refuses a document type declaration). A row that cannot be read is *reported* with its position, never repaired or skipped silently (`unread`): a batch with one is not safe, because a payment
 nobody could read is a payment nobody screened. A payment file's amounts are machine-written (a dot for the decimal), so `PAYMENT_FILE_FORMAT` is fixed and not a per-bank guess.
 """
 import csv
 import io
 import re
 from collections.abc import Sequence
-from typing import Any
-
-import defusedxml.ElementTree as ET
-from defusedxml.common import DefusedXmlException
 
 from app.core.payment_screen import BatchLine
 from app.core.reconciliation import RowError, SourceFormat, parse_amount
+from app.core.xml_read import (
+    XmlInvalidError,
+    XmlRefusedError,
+    descendants,
+    first,
+    local,
+)
+from app.core.xml_read import parse as parse_xml
+from app.core.xml_read import text as xml_text
 
 PAYMENT_FILE_FORMAT = SourceFormat(date="%Y-%m-%d", decimal=".", thousands=",")
 MAX_LINES = 5000  # a batch for a person to look at; a larger file is a different job
 MAX_BYTES = 5_000_000
-
-Node = Any  # an XML element: defusedxml hands back the standard library's, whose module is the import the SAST rule flags, so it is not named here
 
 _COLUMNS: dict[str, tuple[str, ...]] = {
     "payee": ("payee", "beneficiary", "beneficiary_name", "vendor", "name", "creditor"),
@@ -84,44 +87,26 @@ def parse_csv(text: str) -> tuple[list[BatchLine], list[tuple[str, str]]]:
     return lines, unread
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def _first(node: Node, *path: str) -> Node | None:
-    """The first descendant reached by these element names in order, whatever the namespace (pain.001 comes in several versions, each with its own)."""
-    current: Node | None = node
-    for name in path:
-        current = next((c for c in current if _local(c.tag) == name), None) if current is not None else None
-    return current
-
-
-def _text(node: Node | None) -> str:
-    return str(node.text or "").strip() if node is not None else ""
-
-
 def parse_pain001(raw: bytes) -> tuple[list[BatchLine], list[tuple[str, str]]]:
     """The credit transfers of a `pain.001` file: creditor name, account (IBAN, or another id), instructed amount and currency, remittance text and the referred invoice number."""
     _guard(len(raw), raw.count(b"<CdtTrfTxInf"))
     try:
-        root = ET.fromstring(raw, forbid_dtd=True)
-    except DefusedXmlException:
-        raise BatchFileError("the file declares a document type: a payment file never does, and it is the way an XML file is made to expand into something else") from None
-    except ET.ParseError as exc:
-        raise BatchFileError(f"the file is not valid XML: {exc}") from None
+        root = parse_xml(raw)
+    except (XmlRefusedError, XmlInvalidError) as exc:
+        raise BatchFileError(str(exc)) from None
     lines: list[BatchLine] = []
     unread: list[tuple[str, str]] = []
     n = 0
-    for tx in (e for e in root.iter() if _local(e.tag) == "CdtTrfTxInf"):
+    for tx in descendants(root, "CdtTrfTxInf"):
         n += 1
-        amount = _first(tx, "Amt", "InstdAmt")
-        account = _first(tx, "CdtrAcct", "Id")
-        account_id = _text(_first(account, "IBAN")) or _text(_first(account, "Othr", "Id")) if account is not None else ""
-        remittance = _first(tx, "RmtInf")
-        free_text = " ".join(_text(e) for e in (remittance if remittance is not None else []) if _local(e.tag) == "Ustrd")
-        invoice = _text(_first(remittance, "Strd", "RfrdDocInf", "Nb")) if remittance is not None else ""
+        amount = first(tx, "Amt", "InstdAmt")
+        account = first(tx, "CdtrAcct", "Id")
+        account_id = xml_text(first(account, "IBAN")) or xml_text(first(account, "Othr", "Id")) if account is not None else ""
+        remittance = first(tx, "RmtInf")
+        free_text = " ".join(xml_text(e) for e in (remittance if remittance is not None else []) if local(e.tag) == "Ustrd")
+        invoice = xml_text(first(remittance, "Strd", "RfrdDocInf", "Nb")) if remittance is not None else ""
         try:
-            lines.append(_line(n, _text(_first(tx, "Cdtr", "Nm")), account_id, _text(amount), amount.get("Ccy", "") if amount is not None else "", free_text, invoice))
+            lines.append(_line(n, xml_text(first(tx, "Cdtr", "Nm")), account_id, xml_text(amount), amount.get("Ccy", "") if amount is not None else "", free_text, invoice))
         except RowError as exc:
             unread.append((f"payment {n}", str(exc)))
     _guard(len(raw), n)

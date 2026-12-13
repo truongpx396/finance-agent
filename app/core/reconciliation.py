@@ -18,13 +18,17 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from itertools import combinations
 
-# Decimal places a currency's amounts carry (ISO 4217 minor units, checked against SIX's list of 2026-09-17). A VND or JPY amount with a fraction is a bad row, not a
-# rounding to do. A currency is here only if the ledger can hold it: `fin_*.amount` is NUMERIC(20, 2), so the 3-decimal ones (BHD, IQD, JOD, KWD, LYD, OMR, TND) are left out
-# rather than silently rounded; a row in any currency not listed is excluded and reported.
-CURRENCY_EXPONENT: Mapping[str, int] = {
-    "USD": 2, "EUR": 2, "GBP": 2, "CHF": 2, "CAD": 2, "AUD": 2, "NZD": 2, "SGD": 2, "HKD": 2, "CNY": 2, "INR": 2, "SEK": 2, "NOK": 2,
-    "DKK": 2, "PLN": 2, "CZK": 2, "MXN": 2, "BRL": 2, "ZAR": 2, "AED": 2, "THB": 2, "MYR": 2, "PHP": 2, "JPY": 0, "KRW": 0, "VND": 0,
-}  # fmt: skip
+# Decimal places a currency's amounts carry (ISO 4217 minor units, from SIX's list of 2026-09-17, without the funds codes: BOV, CHE, CHW, MXV, USN, UYI, COU). A VND or JPY amount with a fraction is a
+# bad row, not a rounding to do. A currency is here only if the ledger can hold it: `fin_*.amount` is NUMERIC(20, 2), so the 3-decimal ones (BHD, IQD, JOD, KWD, LYD, OMR, TND) and the 4-decimal
+# ones (CLF, UYW) are left out rather than silently rounded; a row in any currency not listed is excluded and reported. A bank's HUF, RON, SEK or TRY must be here, or its whole statement is refused.
+_TWO_DECIMALS = (
+    "AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BRL BSD BTN BWP BYN BZD CAD CDF CHF CNY COP CRC CUP CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS"
+    "GIP GMD GTQ GYD HKD HNL HTG HUF IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK"
+    "NPR NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD UYU UZS VED VES WST"
+    "XAD XCD XCG YER ZAR ZMW ZWG"
+).split()
+_NO_DECIMALS = ("BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX VND VUV XAF XOF XPF").split()
+CURRENCY_EXPONENT: Mapping[str, int] = {**dict.fromkeys(_TWO_DECIMALS, 2), **dict.fromkeys(_NO_DECIMALS, 0)}
 
 # A payment of the same amount to the same vendor this soon after one settled an invoice, with no open invoice left to take it and no invoice number in its memo, is
 # reported as a possible second payment of that invoice. Policy, not mathematics: a person looks at every one.
@@ -124,7 +128,7 @@ class CleanResult:
         return text + (": " + "; ".join(f"{rid} ({why})" for rid, why in self.rejected) if self.rejected else "")
 
 
-def parse_amount(raw: str, currency: str, fmt: SourceFormat) -> Decimal:
+def parse_amount(raw: str, currency: str, fmt: SourceFormat, *, allow_zero: bool = False) -> Decimal:
     exponent = CURRENCY_EXPONENT.get(currency)
     if exponent is None:
         raise RowError(f"currency {currency!r} is not one this module knows")
@@ -138,7 +142,7 @@ def parse_amount(raw: str, currency: str, fmt: SourceFormat) -> Decimal:
     step = Decimal(1).scaleb(-exponent)
     if value != value.quantize(step):
         raise RowError(f"amount {raw!r} has more decimals than {currency} allows")
-    if value <= 0:
+    if value < 0 or (value == 0 and not allow_zero):  # a balance may be zero; a payment is not
         raise RowError(f"amount {raw!r} is not above zero (the direction column says which way money moved, never the sign)")
     return value.quantize(step)
 
@@ -213,6 +217,17 @@ class VendorDirectory:
         if ranked and ranked[0][1] >= FUZZY_MIN_RATIO and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= FUZZY_MIN_MARGIN):
             return ranked[0][0], "fuzzy"
         return None
+
+    def find_in_text(self, text: str) -> tuple[str, str] | None:
+        """(vendor id, "in text") when exactly one vendor has a name that appears in `text` as whole words, else None. For a bank that gives no payee column and writes it into the
+        description (`ACH CREDIT ACME CORP INV-2026-0114`): used only when the counterparty is blank, and never settles on its own, because the line is then marked for a person."""
+        tokens = normalize_name(text).split()
+        found = {
+            vendor
+            for known, vendor in self._by_name.items()
+            if (alias := known.split()) and any(tokens[i : i + len(alias)] == alias for i in range(len(tokens) - len(alias) + 1))
+        }
+        return (next(iter(found)), "in text") if len(found) == 1 else None
 
 
 def invoice_ref(number: str) -> tuple[int, ...]:
@@ -442,6 +457,8 @@ def _decide(line: BankLine, invoices: list[Invoice], by_key: dict[int, list[Invo
     if line.direction is Direction.IN:
         return _unmatched(line, f"{line.amount} {line.currency} came in from {line.counterparty!r}: money in never settles an invoice, so a refund or a receipt is placed by a person")
     resolved = vendors.resolve(line.counterparty)
+    if resolved is None and not line.counterparty.strip():
+        resolved = vendors.find_in_text(line.memo)  # no payee column: the description may name the vendor
     refs = memo_invoice_refs(line.memo)
     if len(refs) > 1:
         return _decide_several(line, refs, resolved, by_key, ledger)
