@@ -8,7 +8,7 @@ import argparse
 import asyncio
 
 from app.bootstrap import wire
-from app.core.statements import PeriodState
+from app.domains.finance.rules.statements import PeriodState
 from app.domains.finance.usecases import set_period_state, signed_off_months
 
 

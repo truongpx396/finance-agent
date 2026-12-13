@@ -11,9 +11,6 @@ import psycopg
 import pytest
 from psycopg import errors as pg_errors
 
-from app.core.payment_screen import BatchLine, KnownAccount
-from app.core.reconciliation import BankLine, Direction, Invoice, InvoiceKind
-from app.core.statements import Statement
 from app.domains.finance import store
 from app.domains.finance.ports import (
     LedgerInUseError,
@@ -22,6 +19,14 @@ from app.domains.finance.ports import (
     StatementRefusedError,
     StoredBatch,
 )
+from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
+from app.domains.finance.rules.reconciliation import (
+    BankLine,
+    Direction,
+    Invoice,
+    InvoiceKind,
+)
+from app.domains.finance.rules.statements import Statement
 from tests.containers import ensure_postgres
 from tests.integration.schema_reapply import reapply
 

@@ -8,8 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from app.core.reconciliation import Direction, InvoiceKind, Outcome
-from app.core.statement_files import CSV_PRESETS, CsvOptions, StatementFileError
+from app.domains.finance.rules.reconciliation import Direction, InvoiceKind, Outcome
+from app.domains.finance.rules.statement_files import (
+    CSV_PRESETS,
+    CsvOptions,
+    StatementFileError,
+)
 from scripts.tools.finance_year import (
     InputError,
     assess,

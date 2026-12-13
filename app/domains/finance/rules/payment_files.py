@@ -8,8 +8,6 @@ import io
 import re
 from collections.abc import Sequence
 
-from app.core.payment_screen import BatchLine
-from app.core.reconciliation import RowError, SourceFormat, parse_amount
 from app.core.xml_read import (
     XmlInvalidError,
     XmlRefusedError,
@@ -19,6 +17,12 @@ from app.core.xml_read import (
 )
 from app.core.xml_read import parse as parse_xml
 from app.core.xml_read import text as xml_text
+from app.domains.finance.rules.payment_screen import BatchLine
+from app.domains.finance.rules.reconciliation import (
+    RowError,
+    SourceFormat,
+    parse_amount,
+)
 
 PAYMENT_FILE_FORMAT = SourceFormat(date="%Y-%m-%d", decimal=".", thousands=",")
 MAX_LINES = 5000  # a batch for a person to look at; a larger file is a different job

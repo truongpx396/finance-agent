@@ -164,11 +164,11 @@ The reader was also run, by hand, on other people's bill files: five Oracle paya
 
 | Question | Where |
 |---|---|
-| Where do the numbers come from? | `app/core/reconciliation.py`: the rules, standard library only, so a tool, a job and a test run the same decisions |
+| Where do the numbers come from? | `app/domains/finance/rules/reconciliation.py`: the rules, standard library only, so a tool, a job and a test run the same decisions |
 | How is an answer checked? | Every figure an answer states must be one a tool returned in that turn (`docs/GRAPH_PATTERNS.md`, pattern 180). The check compares values, so a wrong figure that equals another figure in the results passes. |
 | Can it pay, or record something twice? | `app/domains/finance/action_tools.py`: three writes that only record, each waits for an approver, and a retry cannot record twice |
-| How is the ERP's bill file read? | `app/core/ledger_files.py` (the reader), `app/domains/finance/ledger_import.py` (the vendor check), `scripts/tools/finance_invoices.py` |
-| How is a bank file read and checked? | `app/core/statement_files.py` (the readers), `app/core/statements.py` (a statement must foot), `app/core/payment_screen.py` (the screen) |
+| How is the ERP's bill file read? | `app/domains/finance/rules/ledger_files.py` (the reader), `app/domains/finance/ledger_import.py` (the vendor check), `scripts/tools/finance_invoices.py` |
+| How is a bank file read and checked? | `app/domains/finance/rules/statement_files.py` (the readers), `app/domains/finance/rules/statements.py` (a statement must foot), `app/domains/finance/rules/payment_screen.py` (the screen) |
 | Why each guard exists | `docs/FINANCE_CLOSE.md`, `docs/TOOL_PATTERNS.md` (patterns 181, 186 to 192) |
 
 ## Known limits

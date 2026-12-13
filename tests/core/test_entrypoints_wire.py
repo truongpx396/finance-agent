@@ -10,6 +10,7 @@ a test or a second helper is harmless; the cost of a redundant call is a few imp
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -20,6 +21,10 @@ REPO = Path(__file__).resolve().parents[2]
 APPLICATION_PACKAGES = (
     "app.agent", "app.domains", "app.ports", "app.adapters", "app.ingestion",
 )
+
+# A module's `rules/` package is pure (standard library, no port): importing it reaches nothing that needs wiring (a script that only reads a file and
+# decides lines, as `scripts/tools/finance_sample.py` does).
+PURE_RULES = re.compile(r"^app\.domains\.[a-z_]+\.rules(\.|$)")
 
 # (entrypoint, why it needs no wiring)
 EXEMPT = {
@@ -60,7 +65,11 @@ def is_entrypoint(source: str) -> bool:
 
 
 def needs_wiring(source: str) -> bool:
-    return any(name == pkg or name.startswith(pkg + ".") for name in _imports(ast.parse(source)) for pkg in APPLICATION_PACKAGES)
+    return any(
+        (name == pkg or name.startswith(pkg + ".")) and not PURE_RULES.match(name)
+        for name in _imports(ast.parse(source))
+        for pkg in APPLICATION_PACKAGES
+    )
 
 
 def wires(source: str) -> bool:
@@ -107,6 +116,9 @@ def test_scheduled_job_wires_for_the_one_shot_jobs_that_run_inside_it():
         # not an entrypoint, or reaches nothing that needs a port
         ('from app.agent import cost\ndef helper():\n    cost.run()\n', False),
         ('import json\nfrom app.core.config import settings\nif __name__ == "__main__":\n    print(json.dumps({}))\n', False),
+        # a module's pure rules reach no port
+        ('from app.domains.finance.rules import reconciliation\nif __name__ == "__main__":\n    print(reconciliation)\n', False),
+        ('from app.domains.finance import usecases\nfrom app.domains.finance.rules import reconciliation\nif __name__ == "__main__":\n    usecases.run()\n', True),
         # a mention in a comment or a string is not a call
         ('from app.agent import cost\n# wire()\nif __name__ == "__main__":\n    print("wire()")\n', True),
     ],

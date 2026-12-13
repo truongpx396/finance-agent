@@ -17,7 +17,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from app.core import xml_read
-from app.core.reconciliation import (
+from app.domains.finance.rules.reconciliation import (
     BankLine,
     Direction,
     RowError,
@@ -25,7 +25,7 @@ from app.core.reconciliation import (
     parse_amount,
     parse_date,
 )
-from app.core.statements import Statement
+from app.domains.finance.rules.statements import Statement
 
 MAX_BYTES = 50_000_000
 MAX_LINES = 200_000  # a statement for a person's close; more is an export of the ledger, not a statement

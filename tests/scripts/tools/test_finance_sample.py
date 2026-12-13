@@ -5,7 +5,7 @@ The data is made by `scripts/tools/finance_sample.py`, so the answers are known,
 """
 from collections import Counter
 
-from app.core.reconciliation import Outcome, find_duplicate_invoices
+from app.domains.finance.rules.reconciliation import Outcome, find_duplicate_invoices
 from scripts.tools.finance_sample import build, run, score
 
 

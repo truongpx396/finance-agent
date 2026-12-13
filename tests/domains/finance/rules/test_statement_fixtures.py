@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from app.core.reconciliation import (
+from app.domains.finance.rules.reconciliation import (
     Direction,
     Invoice,
     Outcome,
@@ -16,10 +16,14 @@ from app.core.reconciliation import (
     VendorDirectory,
     reconcile,
 )
-from app.core.statement_files import CSV_PRESETS, CsvOptions, parse_statement_file
-from app.core.statements import statement_refusal
+from app.domains.finance.rules.statement_files import (
+    CSV_PRESETS,
+    CsvOptions,
+    parse_statement_file,
+)
+from app.domains.finance.rules.statements import statement_refusal
 
-FILES = Path(__file__).resolve().parents[2] / "scenarios" / "statements"
+FILES = Path(__file__).resolve().parents[4] / "scenarios" / "statements"
 USD = CsvOptions(fmt=CSV_PRESETS["us"], account="main", currency="USD", negative_is=Direction.OUT)
 WISE = CsvOptions(fmt=CSV_PRESETS["eu-dash"], account="main", currency="EUR", negative_is=Direction.OUT)
 

@@ -5,8 +5,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 
-from app.core.payment_screen import KnownAccount
 from app.domains.finance.ports import StoredBatch
+from app.domains.finance.rules.payment_screen import KnownAccount
 
 
 @dataclass

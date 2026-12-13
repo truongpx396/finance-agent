@@ -5,8 +5,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import BankLine, Invoice, Outcome
 from app.domains.finance.ports import ledger_store
+from app.domains.finance.rules.reconciliation import BankLine, Invoice, Outcome
 from app.domains.finance.usecases import import_ledger, reconcile_period
 from tests.fakes.ledger import InMemoryLedgerStore
 

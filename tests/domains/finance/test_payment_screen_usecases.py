@@ -4,15 +4,15 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.payment_files import BatchFileError
-from app.core.payment_screen import (
+from app.domains.finance import usecases
+from app.domains.finance.rules.payment_files import BatchFileError
+from app.domains.finance.rules.payment_screen import (
     BatchLine,
     Finding,
     Status,
     batch_digest,
     normalize_account,
 )
-from app.domains.finance import usecases
 
 ACME = "DE89 3704 0044 0532 0130 00"
 ACME_NEW = "GB82 WEST 1234 5698 7654 32"

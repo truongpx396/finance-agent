@@ -4,8 +4,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import BankLine, Direction
-from app.core.statements import (
+from app.domains.finance.rules.reconciliation import BankLine, Direction
+from app.domains.finance.rules.statements import (
     PeriodState,
     Statement,
     month_bounds,

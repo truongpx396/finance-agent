@@ -7,8 +7,6 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import settings
-from app.core.reconciliation import BankLine
-from app.core.statements import PeriodState
 from app.core.tool_runtime import NO_CTX_REFUSAL
 from app.domains.finance import usecases
 from app.domains.finance.action_tools import (
@@ -19,6 +17,8 @@ from app.domains.finance.action_tools import (
     release_hold,
 )
 from app.domains.finance.ports import PeriodUnresolvedError
+from app.domains.finance.rules.reconciliation import BankLine
+from app.domains.finance.rules.statements import PeriodState
 from app.domains.finance.tools import (
     find_duplicate_payments,
     list_exceptions,

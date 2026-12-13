@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from app.core.reconciliation import SOURCE_FORMATS, Direction
-from app.core.statement_files import (
+from app.domains.finance.rules.reconciliation import SOURCE_FORMATS, Direction
+from app.domains.finance.rules.statement_files import (
     CSV_PRESETS,
     CsvOptions,
     StatementFileError,
@@ -15,10 +15,14 @@ from app.core.statement_files import (
     parse_statement_csv,
     parse_statement_file,
 )
-from app.core.statements import Statement, chain_gaps, statement_refusal
+from app.domains.finance.rules.statements import (
+    Statement,
+    chain_gaps,
+    statement_refusal,
+)
 
 ACCOUNT = "NL91ABNA0417164300"
-FILES = Path(__file__).resolve().parents[2] / "scenarios" / "statements"
+FILES = Path(__file__).resolve().parents[4] / "scenarios" / "statements"
 
 MT940 = """:20:STMT20261130
 :25:NL91ABNA0417164300

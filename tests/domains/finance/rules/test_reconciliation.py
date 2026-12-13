@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.core.reconciliation import (
+from app.domains.finance.rules.reconciliation import (
     CURRENCY_EXPONENT,
     SECOND_PAYMENT_WINDOW_DAYS,
     SOURCE_FORMATS,

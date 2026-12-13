@@ -14,7 +14,7 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
-from app.core.reconciliation import (
+from app.domains.finance.rules.reconciliation import (
     Invoice,
     VendorDirectory,
     invoice_ref,

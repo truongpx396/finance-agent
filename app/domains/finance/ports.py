@@ -11,9 +11,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Protocol
 
-from app.core.payment_screen import BatchLine, KnownAccount
-from app.core.reconciliation import BankLine, Invoice
-from app.core.statements import Statement
+from app.domains.finance.rules.payment_screen import BatchLine, KnownAccount
+from app.domains.finance.rules.reconciliation import BankLine, Invoice
+from app.domains.finance.rules.statements import Statement
 from app.ports.slot import Slot
 
 

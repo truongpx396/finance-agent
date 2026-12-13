@@ -94,7 +94,7 @@ flowchart LR
 - A line can be missing, doubled or out of order. A file can be a filtered export. A free-text field names no counterparty.
 
 **What the system does.**
-- The format is found from the content, not the file name (`app/core/statement_files.py`).
+- The format is found from the content, not the file name (`app/domains/finance/rules/statement_files.py`).
 - **Footing is the proof the reading is right**: opening plus the lines' movement must equal the closing balance exactly, every line must be on the statement's account, currency and days, and no row may have been unreadable. If not, the whole file is refused with how far off it is and which way, and nothing is stored. A CSV with a running balance is also checked line by line, and a break names the row.
 - The direction is never guessed from a sign. A CSV with one signed amount column needs a person to say `--negative out` or `in`.
 - A row it cannot read is excluded and reported with its reason, never repaired. A row with no booking date, or a state of pending or reverted, is left out and said.
@@ -117,7 +117,7 @@ flowchart LR
 - An export is not tidy. QuickBooks's own import layout is one row per line item, so a bill number repeats with different amounts; Oracle's payables report has no id and repeats the bill's amount on every line; void bills, payments and total lines sit among the bills; a credit is a negative number or a type word, depending on the system; `03/04/2026` is two days.
 
 **What the system does.**
-- The matching rules are code (`app/core/reconciliation.py`): four outcomes, each with the sentence that justifies it. What no rule can settle is left for a person and says why.
+- The matching rules are code (`app/domains/finance/rules/reconciliation.py`): four outcomes, each with the sentence that justifies it. What no rule can settle is left for a person and says why.
 - Invoice numbers are compared by all their digit runs, so a memo may drop leading parts but never add one; a memo that fits two invoices is left for a person.
 - Vendor names are a table a person can read and correct. A name outside it counts only when it is close to exactly one vendor, and then the line is flagged for review. An alias never moves from one vendor to another.
 - Same vendor, number, currency and amount twice is reported as a duplicate bill.

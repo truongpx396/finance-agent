@@ -1,6 +1,6 @@
 # Statement files
 
-Bank statements in the layouts banks really send, for the readers in `app/core/statement_files.py`. `tests/core/test_statement_fixtures.py` reads each one, checks that it foots (opening plus its lines equals closing, to the cent) and says what it should place.
+Bank statements in the layouts banks really send, for the readers in `app/domains/finance/rules/statement_files.py`. `tests/domains/finance/rules/test_statement_fixtures.py` reads each one, checks that it foots (opening plus its lines equals closing, to the cent) and says what it should place.
 
 **The content is invented.** Every name, account, amount and reference was made up for the test; no file is a real customer's or a real bank's export. The IBANs are the standard documentation and test numbers, valid by check digit and held by nobody. What follows a real bank is the *layout*: its tags, its line breaks, its habits, taken from what the banks publish and from what their customers' tooling documents.
 

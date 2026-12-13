@@ -11,8 +11,8 @@ from datetime import date, timedelta
 from decimal import Decimal
 from html import escape as _html_escape
 
-from app.core.reconciliation import Direction, Invoice, Outcome
-from app.core.statements import month_bounds, period_of
+from app.domains.finance.rules.reconciliation import Direction, Invoice, Outcome
+from app.domains.finance.rules.statements import month_bounds, period_of
 
 SEED = 2026
 YEAR = 2026

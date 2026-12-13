@@ -7,13 +7,18 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
-from app.core.reconciliation import BankLine, Invoice
-from app.core.statements import PeriodState, Statement, period_of, transition_refusal
 from app.domains.finance.ports import (
     ImportResult,
     PeriodClosedError,
     PeriodStateError,
     StatementRefusedError,
+)
+from app.domains.finance.rules.reconciliation import BankLine, Invoice
+from app.domains.finance.rules.statements import (
+    PeriodState,
+    Statement,
+    period_of,
+    transition_refusal,
 )
 
 

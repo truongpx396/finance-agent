@@ -1,6 +1,6 @@
 """The finance domain: the month-end close assistant (docs/FINANCE_CLOSE.md).
 
-It reads a tenant's ledger and tells an accountant where a bank reconciliation stands. The rules that match a line to an invoice are code (`app/core/reconciliation.py`); the
+It reads a tenant's ledger and tells an accountant where a bank reconciliation stands. The rules that match a line to an invoice are code (`app/domains/finance/rules/reconciliation.py`); the
 model picks a tool, quotes what it returns and explains the exceptions. Its two writes (`hold_payment`, `release_hold`, `action_tools.py`) only record a decision a person approved;
 it has no outward tool and no document search: `prefetch="never"` means no retrieval runs before the model, because every fact it may state is in a tool's result. Reuses `skill_search`/`use_skill` (`make_skill_tools("finance")`) and `ask_clarification`.
 """

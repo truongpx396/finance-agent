@@ -1,13 +1,17 @@
 """A statement file through the use cases, over the in-memory fake: found by its content, named for the ledger, every statement in it checked before any is stored. The SQL under
-`import_statement` is `tests/integration/test_finance_ledger_real_postgres.py`; the readers are `tests/core/test_statement_files.py`."""
+`import_statement` is `tests/integration/test_finance_ledger_real_postgres.py`; the readers are `tests/domains/finance/rules/test_statement_files.py`."""
 from pathlib import Path
 
 import pytest
 
-from app.core.reconciliation import Direction
-from app.core.statement_files import CSV_PRESETS, CsvOptions, StatementFileError
 from app.domains.finance import usecases
 from app.domains.finance.ports import StatementRefusedError
+from app.domains.finance.rules.reconciliation import Direction
+from app.domains.finance.rules.statement_files import (
+    CSV_PRESETS,
+    CsvOptions,
+    StatementFileError,
+)
 
 FILES = Path(__file__).resolve().parents[3] / "scenarios" / "statements"
 MT940 = (FILES / "ing-nl-mt940.sta").read_bytes()
