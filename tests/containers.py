@@ -457,7 +457,11 @@ def ensure_minio() -> dict[str, str]:
             .with_env("MINIO_ROOT_PASSWORD", "minioadmin")
             .with_command("server /data")
         )
-        container.start()
+        try:
+            container.start()
+        except Exception as exc:  # noqa: BLE001 - the image cannot be had: skip, never fail (below)
+            # Docker Hub's `minio/minio` repository no longer exists (MinIO stopped publishing community images), so a machine without a cached copy cannot pull what the dev stack runs.
+            pytest.skip(f"MinIO's image cannot be pulled ({type(exc).__name__}): the dev stack's `minio/minio` is gone from Docker Hub, so this runs only where a copy is cached")
         endpoint = f"{container.get_container_host_ip()}:{int(container.get_exposed_port(9000))}"
         for attempt in range(30):
             try:
