@@ -1,9 +1,9 @@
-"""Cron-callable start of the nightly bank close (docs/FINANCE_CLOSE.md; playbook `nightly-close`, a skill of the finance domain).
+"""Cron-callable start of the daily bank check (docs/FINANCE_CLOSE.md; playbook `daily-bank-check`, a skill of the finance domain).
 
 The close is a system run like any other (specs/032): this job signs in as the same service account the mail watcher uses, once, and calls `POST /v1/system-runs` through the front
 door with the playbook's name and a reference, in the `finance` domain. The agent then reads the ledger through its own read-only tools, proposes holds on invoices entered twice, and
 leaves the controller one worklist; every hold waits for an approver of finance (Principle II). This process reads no ledger and writes nothing itself. Wire it to cron after the bank
-statement is loaded (`make finance-load` or the ERP integration): `30 1 * * * cd /path/to/finance-agent && python -m scripts.jobs.finance_nightly_close`.
+statement is loaded (`make finance-statement`): `30 1 * * * cd /path/to/finance-agent && python -m scripts.jobs.finance_nightly_close`.
 
 The reference is `close-YYYY-MM-DD` for the day being closed, by default yesterday (UTC). The API derives the run's conversation from tenant, domain, playbook and reference, so a rerun for
 the same day (a retry after a failure, an operator's second try) finds the run it already started and starts nothing (`already_started`); `--date` closes an earlier day.
@@ -29,7 +29,7 @@ from scripts.jobs.mail_weekly_review import missing_settings
 logger = logging.getLogger(__name__)
 
 DOMAIN = "finance"
-PLAYBOOK = "nightly-close"
+PLAYBOOK = "daily-bank-check"
 
 
 def close_ref(day: date) -> str:

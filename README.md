@@ -2,10 +2,10 @@
 
 <h1>💼 finance-agent</h1>
 
-<h3>A month-end close assistant that never does the arithmetic</h3>
+<h3>A payment-control agent that never does the arithmetic</h3>
 
-<p>Matches a bank's lines to the ERP's invoices, finds payments made twice and gives an accountant a worklist of what no rule could place.<br/>
-Deterministic code computes every figure, a model explains the exceptions, and a person approves every change.</p>
+<p>Checks the payments a bookkeeping firm makes for its clients, every day: before money leaves, at the payment run, and against the bank afterwards.<br/>
+Code computes every figure, a model explains and proposes, and a person approves every write.</p>
 
 [![CI](https://github.com/truongpx396/finance-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/truongpx396/finance-agent/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](#-quickstart)
@@ -45,33 +45,29 @@ make finance-year ARGS=--synthetic               # 24 statement files, 322 lines
 make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-us.csv --format us --currency USD"   # 4 invoices, 1 credit note, 1 row it will not read, 3 left out
 ```
 
-Ask: *Did we pay anyone twice between 2026-11-01 and 2026-11-30?* · *How is the reconciliation looking?* · *Hold the second copy of the invoice entered twice.*
+Ask: *Did we pay anyone twice between 2026-11-01 and 2026-11-30?* · *Give me today's worklist.* · *Hold the second copy of the invoice entered twice.*
 
-## 🎯 What it is for
+## 🎯 Why it is different
 
-At month end a finance team matches every line of the bank statement to an invoice in the ERP. Most lines clear on an exact rule; the rest (a payer who wrote `42` for `INV-0042`,
-a payment short of its invoice, one transfer for two invoices, the same bill paid twice) eat the accountants' days. This project reads a tenant's ledger and tells an accountant or a
-controller where a period stands and what needs a person.
-
-The one rule the design is built around: **the model never produces or changes a number.** A typed tool computes each figure from the ledger with rules a person can read; the model
-chooses the tool, quotes what it returns with its source, and explains the exceptions. What it cannot place stays `unmatched` for a person. Its only writes record a decision a person approved (a match for the books, a hold on a payment); it
-never pays, posts to an ERP or changes where a vendor is paid.
+- **One check across the vendor's email, the books and the bank.** A "we changed our bank account" email holds that vendor's unpaid invoices; the payment run is screened against the books; the bank statement shows what was really paid. Payment apps see only the payments made through them, and the ERP's AI sees only one company's books.
+- **No made-up numbers.** Plain code computes every figure and verdict. An answer that states a figure no tool returned is sent back ([pattern 180](docs/GRAPH_PATTERNS.md)). What the code cannot place goes to a person.
+- **Nothing moves money on its own.** The agent's only writes are a hold and its release, each approved by a person and recorded exactly once. It never pays, posts to the ERP or changes where a vendor is paid.
+- **It does not redo the ERP's job.** QuickBooks and Xero match the easy lines and close the month. This agent covers what they miss: a payment to an unconfirmed account, an invoice paid twice, and the lines no rule could place.
 
 ```text
-question ──► model picks a typed, read-only tool ──► tool reads the tenant's ledger ──► app/domains/finance/rules/reconciliation.py decides each line
-   ▲                                                                                              │
-   └── answer quotes the tool's figures and its `Source:` line ◄── counts, amounts per currency, a reason per line ◄┘
+email ─► hold ─┐
+books ─► screen the payment run ─► (a person approves) ─► bank statement ─► matched, paid twice, or for a person
 ```
 
 ## 📋 Status
 
 | | |
 |---|---|
-| **Built** | The matching core ([app/domains/finance/rules/reconciliation.py](app/domains/finance/rules/reconciliation.py)) · a seeded month with a known answer for every line ([scripts/tools/finance_sample.py](scripts/tools/finance_sample.py)) · the finance module: ledger port, Postgres store and schema, four read-only tools, a month-end playbook (skill), two approved writes that only record (`hold_payment`, `release_hold`) in a pending-actions table, a payment-batch screen (a CSV or pain.001 file checked line by line against the books; a changed vendor account is blocked until a person confirms it by phone), bank statement files (MT940, camt.053, CSV) imported only when they foot, the ERP's invoice and vendor files read one row per bill with nothing guessed, the one-year test (`make finance-year`), the nightly close as a system run, and vendor bank-detail mail routed to a playbook that only holds payments · an output check that every figure in an answer is one a tool returned ([pattern 180](docs/GRAPH_PATTERNS.md)) · tests for each |
-| **Not built yet** | Anything that reads the pending-actions table (a payment run that ignores it pays a held invoice; no job posts a recorded match or lifts a hold) · a real model's behaviour on any of it · an ERP or live bank-feed connector (a statement *file* is read: MT940, camt.053, CSV) |
-| **Not claimed** | Accuracy on a real bank's data (see [what the score shows](#what-the-score-does-and-does-not-show)) · a real ERP or live bank-feed integration (a person hands over the files) · a customer's bank file: the statement readers were built on invented content in the layouts banks publish, then run on 22 other people's sample files (65 of 79 statements foot; the rest are inconsistent in themselves), and the CSV reader on 31 public CSV exports (24 read in full, 12 foot on their own balances) · an ERP's own export: the invoice reader was run on public bill files (Oracle payables reports and others), not on a QuickBooks or Xero export |
+| **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, nightly or on request · the number check · tests for each |
+| **Next** | Finance jobs in a container, started by events · a release that needs a recorded callback · investigation by subagents with document and web search · the bank file written with only safe payments · every payment out traced back to an approved run |
+| **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
 
-The reasoning, the planted problems and the open gaps are in [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md).
+What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
 
 ## 🧮 How a line is decided
 
@@ -85,23 +81,11 @@ read and correct, and an exact amount. Every decision carries the sentence that 
 | `duplicate` | A second payment of an invoice already settled, or one of the same amount to a vendor within 14 days with no invoice number ("possibly a second payment of it") |
 | `unmatched` | No rule could place it: a transfer for several invoices that does not add up (the reason gives the difference), two open invoices of one amount, an overpayment, a payer other than the invoice's vendor, an unknown payer |
 
-The seeded month plants the problems real statements have, and the cleaning step reports what it left out (`bank_b: 2 of 48 rows excluded: B-BAD1 (amount is missing); …`) instead of repairing it:
-
-| Planted | Handled by |
-|---|---|
-| Two banks, `2026-11-03` and `03/11/2026`, `1,240.50` and `1.240,50` | A per-source format table, written down; never guessed |
-| Yen amounts with no decimals; euro and dollar vendors in one month | Currency exponents; totals per currency, never added across |
-| `ACME CORP`, `ACME CORPORATION LTD`, `ACME CORP US`, a misspelt `GLOBEX GERMNY` | The vendor table, then a close-match fallback that is flagged for review |
-| A memo the bank cut to `INV 00`; a payment with no invoice number | Vendor plus exact amount, only when one open invoice fits |
-| The same bill entered twice in the ERP (`INV-0114` and `114`); a bill paid twice, once with no invoice number | `find_duplicate_invoices`; the `duplicate` outcome |
-| Two invoices of one year and one amount (`INV-2026-0114`, `INV-2026-0115`) | The whole number is the reference, so the year is never the number |
-| A payment 2% short; a payment short by a credit note | `partial` with the likely reason as a hint; the invoice stays open |
-| A payment naming another vendor's invoice | Refused, with the owner named |
+The seeded month (`python -m scripts.tools.finance_sample`) plants the problems real statements have: two date and number formats, one vendor spelled several ways, a memo the bank cut short, a bill entered twice and one paid twice, a payment 2% short, a memo naming another vendor's invoice. Unreadable rows are left out and counted, never repaired.
 
 ### What the score does and does not show
 
-`python -m scripts.tools.finance_sample` prints precision and recall per outcome on the seeded month: 1.00 on all four. **That is a regression guard, not an accuracy claim.** The data was written
-by the same hand as the rules, so it shows the rules still do what they were written to do. What would measure accuracy is a pilot that runs beside the team's manual reconciliation for one close and counts where the two disagree.
+The seeded month scores 1.00 on every outcome. **That is a regression guard, not an accuracy claim:** the same person wrote the data and the rules. A pilot measures accuracy: `make finance-year` on a client's own year, scored against the bookkeeper's answers.
 
 ## 🛠️ The tools
 
@@ -116,7 +100,7 @@ the reason a row was refused) is returned inside the untrusted frame.
 | `vendor_position(vendor)` | One vendor's invoices (settled, part-paid, open) and what is still owed per currency |
 | `screen_payment_batch(batch_id)` | A payment batch a person submitted, checked line by line against the books: a held or already-paid invoice, an unknown payee, an account that is not the one last paid; says whether the batch is safe to send |
 
-The skill [month-end-reconciliation](app/domains/finance/skills/month-end-reconciliation/SKILL.md) turns the first four into a worklist for the controller; [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) is the system run that explains a batch that is not safe.
+Playbooks: [daily-bank-check](app/domains/finance/skills/daily-bank-check/SKILL.md) (the worklist, nightly or when asked), [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) (explains a batch that is not safe), [mail-vendor-bank-change](app/domains/finance/skills/mail-vendor-bank-change/SKILL.md) (holds a vendor's invoices after a bank-change email).
 
 ## 🚀 Quickstart
 
@@ -142,13 +126,13 @@ make finance-invoices ARGS="--check --invoices bills.csv --currency USD --format
 make finance-statement ARGS="--check nov.sta"      # read a bank statement file (MT940, camt.053, CSV) and say whether it foots: no database, nothing stored (drop --check and add --tenant ecorp to import it)
 make finance-year ARGS=--synthetic                  # the one-year test on a made-up year; on your own: ARGS="--statements *.sta *.xml --invoices inv.csv --vendors v.csv --answers a.csv"
 make finance-batch ARGS="batch.csv --by maya --dry-run"  # the same, for the team: keeps it, tells Slack and the web client, starts the screening run (drop --dry-run)
-make finance-close ARGS=--dry-run                   # what the nightly close would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
+make finance-close ARGS=--dry-run                   # what the daily bank check would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
 AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
 make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent
 # or the terminal:  AGENT_DOMAIN=finance make chat
 ```
 
-Then ask, for example: *How does the bank reconciliation for 2026-11-01 to 2026-11-30 stand?* · *Did we pay anyone twice in November?* · *Work the November close into a worklist for the controller.*
+Then ask, for example: *Where do we stand this month?* · *Did we pay anyone twice in November?* · *Give me today's worklist.*
 Behind the front door, `STAFF_ROLES` decides who may open a team assistant such as this one ([.env.example](.env.example)).
 
 ## 🔒 Safety model
@@ -190,20 +174,19 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 |---|---|
 | `app/domains/finance/rules/reconciliation.py` | The matching rules: pure, standard library only |
 | `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
-| `postgres-init/39-finance-ledger.sql` · `42-finance-ledger-dimensions.sql` · `43-finance-statements-and-periods.sql` · `44-finance-actions-lifecycle.sql` · `45-finance-payment-screen.sql` | The `fin_*` tables, the direction, account, kind and dates added to them, the bank statements and signed-off months, what an action records when it is released or carried out, and the vendor accounts and submitted batches the payment screen uses (re-runnable; `make appdata-migrate` applies them to an existing database) |
-| `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_period.py` · `finance_export.py` · `finance_screen.py` | The seeded month and its score · the loader (`make finance-load`) · a month's sign-off (`make finance-period`) · what the payment run reads (`make finance-export`) · the payment-batch screen and the vendor accounts it compares with (`make finance-screen`) |
+| `postgres-init/39-finance-ledger.sql` · `40-finance-actions.sql` · `43-finance-statements.sql` · `45-finance-payment-screen.sql` · `46-finance-tidy.sql` | The ledger, the holds, the bank statements, the vendor accounts and batches; 46 brings an older database to the same shape (`make appdata-migrate` applies them all) |
+| `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_export.py` · `finance_screen.py` | The seeded month and its score · the loader (`make finance-load`) · the open holds for the payment run (`make finance-export`) · the payment-batch screen and the vendor accounts it compares with (`make finance-screen`) |
 | `app/domains/finance/rules/statement_files.py` · `app/domains/finance/statement_import.py` · `scripts/tools/finance_statement.py` · `finance_year.py` · `scenarios/statements/` | The MT940, camt.053 and CSV readers · the check that a file foots before it is stored · `make finance-statement` and `make finance-year` · bank files in real layouts (invented content) |
 | `app/domains/finance/rules/ledger_files.py` · `app/domains/finance/ledger_import.py` · `scripts/tools/finance_invoices.py` · `scenarios/ledger/` | The ERP's invoice and vendor files read one row per bill, nothing guessed · `make finance-invoices` · files in the shapes real exports take (invented content) |
 | `tests/domains/finance/rules/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
-| `docs/FINANCE_CLOSE.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | What is built and what is not · the data by kind: where it comes from, how it is handled, where it goes · where this repository comes from |
+| `docs/FINANCE_CLOSE.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | What is built and what is not · the data: where it comes from and where it goes · where this repository comes from |
 
 ## 🚧 Known gaps
 
-- The agent has not been run against a live model on the finance tools; the tests drive them directly. `make prompt-check` and a live run are the check for the prompt and the tool descriptions.
-- Matching is exact-amount and vendor-name based. Not covered: one payment for several invoices with no numbers in the memo (the amount is named as a hint, never settled), an invoice split across payers, conversion between invoice and payment currency, fuzzy matching of memos.
-- Nothing reads the pending-actions table yet, so a hold blocks nothing until a payment run does; there is no tool or job that lifts one. The classifier's choice of `vendor_billing` is scripted in the mail-catalog replay and unmeasured against a model.
-- The ledger's invoices and vendors are read from files a person exports from the ERP (`make finance-invoices`, pattern 192; Oracle's payables report was read on five real files, QuickBooks's and Xero's layouts were not checked against a real export). A bank's statement file is read (MT940, camt.053, CSV; pattern 191) and must foot, but there is no live connector (BAI2, Plaid, a bank's API, QuickBooks Online, NetSuite, Xero); a pilot's first step is one of them, read-only, and `make finance-year` on the team's own year is how its accuracy is first counted. The readers have been run on 22 other people's MT940 and camt.053 files and 31 public CSV exports (pattern 191) but on no customer's file.
-- One tenant's whole ledger is decided on each call. Fine for a month of a mid-size company; a year of a large one would want the decisions stored.
+- **No real data yet.** No customer's bank or ERP file has been read; the readers ran on other people's public sample files. A pilot's first week is `--check` on the client's own files.
+- **No live connections.** A person exports the bank statement and the ERP's bills as files.
+- **A hold is not enforced yet.** Nothing in a payment run reads the holds; writing the bank file with only safe payments is next.
+- **Model behaviour is barely tested.** Only first decisions, on a local model; the hosted `chat` model has not been run.
 
 ## 📚 Further reading
 

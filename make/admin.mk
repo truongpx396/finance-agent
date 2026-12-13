@@ -10,8 +10,6 @@ followup-sweep:  ## One-shot sweep of due sales follow-ups, drafting nudges for 
 
 finance-load:  ## Load the seeded sample month into a tenant's finance ledger (TENANT=ecorp): adds, deletes nothing; ARGS=--replace swaps the whole ledger; needs `make up`
 	python -m scripts.tools.finance_load --tenant $(or $(TENANT),ecorp) $(ARGS)
-finance-period:  ## Sign a finance month off or reopen it, or list the states: ARGS="--tenant ecorp --period 2026-11 --state reconciled --by maya"; needs `make up`
-	python -m scripts.tools.finance_period $(ARGS)
 finance-export:  ## The open holds as CSV for the payment run: ARGS="holds --tenant ecorp"; needs `make up`
 	python -m scripts.tools.finance_export $(ARGS)
 finance-statement:  ## Read bank statement files (MT940, camt.053, CSV) into a tenant's ledger; each must foot: ARGS="--tenant ecorp nov.sta" (`--check` reads and foots only, no database, nothing stored)

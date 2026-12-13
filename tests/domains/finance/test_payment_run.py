@@ -18,7 +18,6 @@ from app.domains.finance.action_tools import (
 )
 from app.domains.finance.ports import PeriodUnresolvedError
 from app.domains.finance.rules.reconciliation import BankLine
-from app.domains.finance.rules.statements import PeriodState
 from app.domains.finance.tools import (
     find_duplicate_payments,
     list_exceptions,
@@ -39,22 +38,14 @@ async def test_a_period_the_request_names_is_used_as_given_when_the_ledger_has_l
     assert period.line().startswith("Period: 2026-11-05 to 2026-11-15 (the days given in the request")
 
 
-async def test_no_period_named_is_the_oldest_month_with_lines_that_nobody_signed_off(ledger):
-    await usecases.import_ledger("ecorp", {}, [], [BankLine("O-1", date(2026, 10, 14), Decimal("5.00"), "USD", "x", "x")], [])
-
-    october = await usecases.resolve_period("ecorp", None, None)
-    await usecases.set_period_state("ecorp", "2026-10", PeriodState.RECONCILED, "controller")
+async def test_no_period_named_is_the_month_so_far_up_to_the_latest_bank_line(ledger):
+    """A daily question ("where do we stand?") is about now: the month of the newest line, from its first day to that line, not a month someone has yet to close."""
     november = await usecases.resolve_period("ecorp", None, None)
+    await usecases.import_ledger("ecorp", {}, [], [BankLine("D-1", date(2026, 12, 3), Decimal("5.00"), "USD", "x", "x")], [])
+    december = await usecases.resolve_period("ecorp", None, None)
 
-    assert (october.start, october.end) == (date(2026, 10, 1), date(2026, 10, 31)) and "2026-10" in october.how
-    assert (november.start, november.end) == (date(2026, 11, 1), date(2026, 11, 30))
-
-
-async def test_when_every_month_is_signed_off_there_is_no_open_period_and_the_person_is_asked(ledger):
-    await usecases.set_period_state("ecorp", "2026-11", PeriodState.RECONCILED, "controller")
-
-    with pytest.raises(PeriodUnresolvedError, match=r"signed off.*name the month"):
-        await usecases.resolve_period("ecorp", None, None)
+    assert (november.start, november.end) == (date(2026, 11, 1), date(2026, 11, 30)) and "2026-11-30" in november.how
+    assert (december.start, december.end) == (date(2026, 12, 1), date(2026, 12, 3)) and "the month so far" in december.how
 
 
 @pytest.mark.parametrize(("start", "end"), [(date(2026, 12, 1), date(2026, 12, 31)), (date(2025, 1, 1), date(2025, 12, 31)), (date(2026, 11, 1), date(2026, 11, 10))])
@@ -81,7 +72,7 @@ async def test_the_three_period_tools_answer_with_no_days_and_say_which_period_t
     for tool in (reconciliation_summary, list_exceptions, find_duplicate_payments):
         out = await tool.ainvoke({}, config=CONFIG)  # a model that leaves both out, as a local one does
 
-        assert out.startswith("Period: 2026-11-01 to 2026-11-30 (the tenant's open close period, 2026-11"), tool.name
+        assert out.startswith("Period: 2026-11-01 to 2026-11-30 (the month so far"), tool.name
 
 
 async def test_written_nulls_mean_no_period_and_one_sided_or_wrong_year_periods_are_refused_not_answered(ledger):

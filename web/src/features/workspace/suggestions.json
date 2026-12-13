@@ -75,7 +75,7 @@
     { "text": "A lead wants us to sign their NDA before the demo. Can we sign it without a legal review?", "route": "strong" }
   ],
   "finance": [
-    { "text": "How does the bank reconciliation for 2026-11-01 to 2026-11-30 stand?", "tools": ["reconciliation_summary"] },
+    { "text": "Where do we stand this month: what matched, what was paid twice, what no rule could place?", "tools": ["reconciliation_summary"] },
     { "text": "Which bank lines from 2026-11-01 to 2026-11-30 could no rule place, and why?", "tools": ["list_exceptions"] },
     { "text": "Did we pay anyone twice between 2026-11-01 and 2026-11-30?", "tools": ["find_duplicate_payments"] },
     { "text": "What do we still owe Umbrella Logistics?", "tools": ["vendor_position"] },
@@ -84,9 +84,9 @@
     { "text": "Invoice ERP-115 looks like a second copy of ERP-114. Hold its payment.", "tools": ["hold_payment"] },
     { "text": "Release the hold on ERP-115: the vendor confirmed by phone that it is a different invoice.", "tools": ["release_hold"] },
     {
-      "text": "Work the November close into a worklist for the controller (2026-11-01 to 2026-11-30).",
-      "skill": "month-end-reconciliation",
-      "tools": ["reconciliation_summary", "list_exceptions", "find_duplicate_payments"]
+      "text": "Give me today's worklist: what needs a person before the next payment run?",
+      "skill": "daily-bank-check",
+      "tools": ["reconciliation_summary", "find_duplicate_payments", "list_exceptions", "list_pending_actions"]
     },
     { "text": "Compare what we still owe Umbrella Logistics and Acme and tell me which to settle first, and why.", "route": "medium", "tools": ["vendor_position", "vendor_position"] },
     {

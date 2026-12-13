@@ -1,0 +1,17 @@
+---
+name: daily-bank-check
+description: The daily bank check, and the worklist a person asks for any day. It reconciles the month so far, finds payments made twice and invoices entered twice, holds the later copies so the payment run skips them, and leaves the controller one worklist. Use for the system run whose reference is close-YYYY-MM-DD, and for "what needs a person", "where do we stand", "give me the worklist" or "reconcile November".
+---
+
+# Daily bank check
+
+A check reports and proposes. It posts nothing and pays nothing; every hold it proposes waits for an approver of the finance domain.
+
+1. **The period.** In a system run the reference reads `close-YYYY-MM-DD`: the period is the first day of that month through that day. In a chat, use the dates the person gave; if they gave none, pass null for both days of every call (the tools use the month so far and print it as their first line, "Period: ..."; say which period that is). Never pick a month or a year yourself. Write dates as YYYY-MM-DD.
+2. **Read in ONE step, so the reads run together**, with the same period in each call: `reconciliation_summary` once, `find_duplicate_payments`, `list_exceptions` with kind `unmatched`, `list_exceptions` with kind `partial`, and `list_pending_actions` (it takes no arguments and lists the open holds).
+3. **Where it stands.** Give the counts, the amount in unmatched and duplicate lines and the rows excluded, exactly as returned. Never add up or compare amounts yourself, and never put two currencies together.
+4. **Paid twice** first, because that money has gone: each payment `find_duplicate_payments` lists, with the first payment it names. "Possibly a second payment of it" stays "possibly": a person confirms with the bank before anything is recovered. Then **entered twice**: in each group of invoices, the first listed is the original and the later ones are the copies.
+5. **Already held.** A copy that is already held is reported, not proposed again. A copy whose invoice is already settled cannot be held (the tool says so): it was paid twice, so report it under paid twice.
+6. **Propose the holds in ONE step**: `hold_payment` with reason `likely_duplicate` for each copy not already held and not settled, at most five. Say how many were left for the next check. A hold only blocks a payment; a person approves each. In a chat, propose holds only when the person asked for them.
+7. **What nobody could place**, and **part-payments**: each line with its id, amount and the tool's reason, grouped by what a person would need to place it (an invoice number, a remittance advice, which of two invoices, how a payment over several invoices is split). A reason the tool gives for a shortfall (a discount, a credit note) is a hint for the person to confirm, never a settlement.
+8. **End with Needs a person's decision**: at most five items, each naming who decides (the bookkeeper, or the controller for anything that changes the books or lets money go). Say plainly that nothing has been posted or paid.

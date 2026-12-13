@@ -7,10 +7,9 @@ line up to the period's end, because a payment's meaning depends on the ones bef
 names an invoice; what the rules did with it, and the amount, are not its to say), and each runs only after a person approved the tool call (Principle II). The idempotency
 key is built here from the kind and the invoice, so the same decision lands once however many times it is proposed (Principle IV).
 
-`resolve_period` is how a choice leaves the model: the period a figure is given for is the one the person named, checked against what the ledger holds, or else the tenant's open close
-period, worked out here from the signed-off months. The model never picks a year. The holds export (`holds_csv`) is what the payment run reads.
+`resolve_period` is how a choice leaves the model: the period a figure is given for is the one the person named, checked against what the ledger holds, or else the month so far (the
+latest month the bank lines reach, to the last line), which is what a daily check asks about. The model never picks a year. The holds export (`holds_csv`) is what the payment run reads.
 """
-import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -32,8 +31,6 @@ from app.domains.finance.ports import (
     ImportResult,
     LedgerFileRefusedError,
     PendingAction,
-    PeriodClosedError,
-    PeriodStateError,
     PeriodUnresolvedError,
     StatementRefusedError,
     action_store,
@@ -53,13 +50,8 @@ from app.domains.finance.rules.reconciliation import (
 )
 from app.domains.finance.rules.statement_files import CsvOptions
 from app.domains.finance.rules.statements import (
-    PeriodState,
     Statement,
     chain_gaps,
-    month_bounds,
-    months_between,
-    oldest_open_month,
-    period_of,
     statement_refusal,
 )
 from app.domains.finance.screen_report import (
@@ -174,7 +166,7 @@ async def import_statement_file(
     tenant: str, name: str, raw: bytes, accounts: Mapping[str, str] | None = None, csv_options: CsvOptions | None = None
 ) -> tuple[FileCheck, list[ImportResult]]:
     """A statement file goes in only when every statement in it foots (`check_statement_file`): one that does not sends the whole file back and nothing is stored. The statements are then
-    stored one after the other, each atomically; a refusal by the store part-way (a month already signed off, a different statement already on file for the account and day) says how many
+    stored one after the other, each atomically; a refusal by the store part-way (a different statement already on file for the account and day) says how many
     went in first, and importing the file again is harmless because a line is keyed by the bank's own id."""
     check = check_statement_file(name, raw, accounts, csv_options)
     if not check.ok:
@@ -183,7 +175,7 @@ async def import_statement_file(
     for done, checked in enumerate(check.statements):
         try:
             results.append(await import_statement(tenant, checked.statement, list(checked.lines)))
-        except (StatementRefusedError, PeriodClosedError) as exc:
+        except StatementRefusedError as exc:
             raise type(exc)(f"{exc} ({done} of {len(check.statements)} statements in the file were stored before this one; importing the file again is harmless)") from None
     on_file = chain_gaps(await ledger_store.get().statements(tenant))  # against every statement on file, not only this file's: a month imported out of order joins up once its neighbours are in
     return replace(check, gaps=tuple(on_file)), results
@@ -209,29 +201,6 @@ async def import_invoice_file(
     return check, await import_ledger(tenant, check.vendors, check.file.invoices, [], rejected)
 
 
-_MONTH = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])$")
-
-
-async def set_period_state(tenant: str, period: str, target: PeriodState, changed_by: str) -> None:
-    """A person's step on a month's sign-off (open, reconciled, locked), with who took it. Not a tool of the agent: signing off is a person's act, so the model has no way to do it."""
-    if not _MONTH.match(period):
-        raise PeriodStateError(f"{period!r} is not a month written YYYY-MM")
-    if not changed_by.strip():
-        raise PeriodStateError("a change of state records who made it")
-    await ledger_store.get().set_period_state(tenant, period, target.value, changed_by.strip())
-
-
-async def signed_off_months(tenant: str) -> dict[str, str]:
-    """`month -> reconciled | locked` for every month a person has signed off; a month not listed is open."""
-    return await ledger_store.get().period_states(tenant)
-
-
-async def month_states(tenant: str, first: date, last: date) -> list[tuple[str, str]]:
-    """Each month a range touches and its state; a month nobody signed off is open."""
-    stored = await ledger_store.get().period_states(tenant)
-    return [(month, stored.get(month, PeriodState.OPEN.value)) for month in months_between(first, last)]
-
-
 @dataclass(frozen=True)
 class ResolvedPeriod:
     start: date
@@ -244,26 +213,23 @@ class ResolvedPeriod:
 
 async def resolve_period(tenant: str, start: date | None, end: date | None) -> ResolvedPeriod:
     """The period a figure is given for, decided here and not by the model. Named in the request: used as given, but only when the ledger has bank lines inside it (a period outside every line
-    would answer zero with a straight face, which is how a model that guessed the year goes unnoticed). Not named: the tenant's open close period, the oldest month with bank lines that
-    nobody has signed off. Raises `PeriodUnresolvedError` with what a person can act on."""
+    would answer zero with a straight face, which is how a model that guessed the year goes unnoticed). Not named: the month so far, from the first of the month of the latest bank line to
+    that line, because the question asked every day is "where do we stand now". Raises `PeriodUnresolvedError` with what a person can act on."""
     store = ledger_store.get()
     span = await store.bank_line_span(tenant)
     if span is None:
         raise PeriodUnresolvedError("The ledger holds no bank lines for this tenant yet, so there is no period to report on.")
     if (start is None) != (end is None):
-        raise PeriodUnresolvedError("Give both the first and the last day of the period, or neither: with neither, the tenant's open close period is used.")
+        raise PeriodUnresolvedError("Give both the first and the last day of the period, or neither: with neither, the month so far is used.")
     if start is not None and end is not None:
         if end < span[0] or start > span[1]:
             raise PeriodUnresolvedError(
                 f"The ledger holds bank lines from {span[0]} to {span[1]}; nothing is dated between {start} and {end}, so a figure for it would be zero by construction. "
-                "Name a period inside that range, or none to use the open close period."
+                "Name a period inside that range, or none for the month so far."
             )
         return ResolvedPeriod(start, end, "the days given in the request; the ledger has bank lines inside them")
-    month = oldest_open_month(span[0], span[1], await store.period_states(tenant))
-    if month is None:
-        raise PeriodUnresolvedError(f"Every month with bank lines, {period_of(span[0])} to {period_of(span[1])}, is signed off, so there is no open close period: name the month you want.")
-    first, last = month_bounds(month)
-    return ResolvedPeriod(first, last, f"the tenant's open close period, {month}: the oldest month with bank lines that nobody has signed off")
+    last = span[1]
+    return ResolvedPeriod(last.replace(day=1), last, f"the month so far: no period was named, and the latest bank line is dated {last}")
 
 
 async def load_ledger(
@@ -295,9 +261,9 @@ class ActionOutcome:
     amount: Decimal | None = None  # what the action covers, from the ledger, never from the model
 
 
-def idempotency_key(kind: str, invoice_id: str, bank_line_id: str | None = None) -> str:
+def idempotency_key(kind: str, invoice_id: str) -> str:
     """A hold is one per invoice whatever its reason."""
-    return f"{kind}:{invoice_id}:{bank_line_id or '-'}"
+    return f"{kind}:{invoice_id}"
 
 
 def _refused(why: str) -> ActionOutcome:
@@ -309,16 +275,13 @@ async def _record(
     principal: str,
     kind: ActionKind,
     invoice: Invoice,
-    bank_line_id: str | None,
     reason: str,
     amount: Decimal,
     tool_call_id: str,
     evidence: str | None = None,
 ) -> ActionOutcome:
-    key = idempotency_key(kind.value, invoice.id, bank_line_id)
-    action_id, created = await action_store.get().record_action(
-        tenant, principal, kind.value, invoice.id, bank_line_id, reason, amount, invoice.currency, key, tool_call_id, evidence
-    )
+    key = idempotency_key(kind.value, invoice.id)
+    action_id, created = await action_store.get().record_action(tenant, principal, kind.value, invoice.id, reason, amount, invoice.currency, key, tool_call_id, evidence)
     return ActionOutcome("recorded" if created else "already_recorded", action_id=action_id, invoice=invoice, amount=amount)
 
 
@@ -383,7 +346,7 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
     capped = await _over_hold_cap(tenant, principal, invoice_id)
     if capped is not None:
         return _refused(capped)
-    return await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, None, reason, owed, tool_call_id, evidence)
+    return await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, reason, owed, tool_call_id, evidence)
 
 
 RELEASE_REASON_MAX = 300

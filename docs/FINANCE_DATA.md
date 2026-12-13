@@ -1,6 +1,6 @@
 # The data: where it comes from, what is done to it, where it goes
 
-What data the close assistant works on, where each kind comes from, what is wrong with it in practice, what the system does about that, how often it arrives, who owns it once it is in, and what leaves. [FINANCE_CLOSE.md](FINANCE_CLOSE.md) says what is built, piece by piece; this page says it by kind of data. Where a thing is not built, it says so (the last section lists them).
+What data the payment-control assistant works on, where each kind comes from, what is wrong with it in practice, what the system does about that, how often it arrives, who owns it once it is in, and what leaves. [FINANCE_CLOSE.md](FINANCE_CLOSE.md) says what is built, piece by piece; this page says it by kind of data. Where a thing is not built, it says so (the last section lists them).
 
 State of the code on 2026-12-13, with the statement-file readers of pattern 191 and the invoice loader of pattern 192.
 
@@ -33,7 +33,6 @@ flowchart LR
 
   subgraph DB["Ledger in Postgres, one tenant per row"]
     LED["bank lines, statements,<br/>invoices, vendor names, rejected rows"]
-    PER["months: open, reconciled, locked"]
     VA["vendor accounts, batches"]
     MI["mail items, 30 days"]
     HOLD["holds and releases"]
@@ -56,7 +55,6 @@ flowchart LR
   PB --> SCR --> VA
   ML --> MCH --> MI
   LED --> AG
-  PER --> AG
   VA --> AG
   MI --> AG
   AG --> HOLD
@@ -72,13 +70,12 @@ flowchart LR
 
 | Data | Source of truth | How it gets in today | How often it is likely to arrive | Who owns it once it is in | Table |
 |---|---|---|---|---|---|
-| Bank statements | The bank | A file a person downloads, then `make finance-statement` | Daily to monthly, as often as someone exports; at least once a close | The bank: a stored line is never overwritten | `fin_bank_lines`, `fin_statements` |
+| Bank statements | The bank | A file a person downloads, then `make finance-statement` | Daily to monthly, as often as someone exports; at least before each payment run | The bank: a stored line is never overwritten | `fin_bank_lines`, `fin_statements` |
 | Invoices and credit notes | The ERP (a QuickBooks Online Bill is an invoice, a VendorCredit a credit note) | A file a person exports from the ERP, one row per bill, then `make finance-invoices` (`make finance-load` is the seeded demo month) | Before each close at the least; daily only if someone exports that often | The ERP: one that arrives again changed is updated | `fin_invoices` |
 | Vendor names | The ERP's vendor list, and a person's corrections | A vendor list a person exports (`--vendors`), plus the names printed on the bills | When a vendor is added or a bank spells a name a new way | A person | `fin_vendor_names` |
 | Vendor payment accounts | Payment history, and a person's phone call to the vendor | `make finance-screen ARGS="accounts import / verify / paid"` | After each safe batch; whenever a vendor confirms a change | A person only. No agent tool writes it | `fin_vendor_accounts` |
 | Payment batches | The payables system, before it goes to the bank | `make finance-screen` (checks, writes nothing) or `make finance-batch` (keeps and tells the team) | Each payment run, weekly for many teams | Whoever submitted it; kept under a digest of its lines | `fin_payment_batches` |
 | Vendor emails | A shared Gmail mailbox | `make mail-watch`, read-only (`gmail.readonly`) | A cron job; the example in the job is every 15 minutes | The mail provider. The copy here is deleted after 30 days | `mail_items` |
-| Month sign-off | An accountant | `make finance-period` | Once a month | A person; every step kept with who took it, append only | `fin_periods`, `fin_period_events` |
 | Holds | Proposed by the agent, approved by a person | The `hold_payment` and `release_hold` tools, after approval | As they happen; at most 25 proposed per person per 24 hours | The assistant records, a person releases | `fin_pending_actions` |
 
 ## Each kind of data
@@ -101,7 +98,6 @@ flowchart LR
 - A currency it does not know (146 ISO currencies are known) is excluded and reported. Amounts in two currencies are never added or converted.
 - A statement that does not join the one before (a month missing) is reported, not refused.
 - Importing again is harmless: a line is keyed by the bank's own id and kept as it is. One that arrives again with different content is reported and left alone.
-- A month that is signed off takes no new line, and the whole ledger cannot be replaced while one is.
 - **Kept:** the lines and the statement's balances (the proof it was checked). **Not kept:** the raw file.
 
 **Evidence.** The readers were built on invented files, then run on 22 MT940 and camt.053 files and 31 bank CSV exports other people published (pattern 191). No customer's file has been read.
@@ -154,18 +150,18 @@ flowchart LR
 - The agent reads mail only through read-only tools and treats it as untrusted data, never as an instruction. A hold for changed bank details must cite the email (`mail:<id>`), checked to exist and to be filed as vendor billing.
 - A rerun stores nothing twice (a message is keyed by its id).
 
-### Months and holds
+### Holds
 
-A month is `open`, `reconciled` or `locked`, one step at a time, by a person (`make finance-period`); the agent cannot take that step. A hold is a row saying an invoice must not be paid yet: it records who proposed it, why, the evidence, and later who released it and why. A hold only blocks; nothing here moves money. The same decision cannot be recorded twice (a key built by code from the kind, the invoice and the line), and a replayed turn records nothing new.
+A month is not signed off here: closing a month is the ERP's own closing date (pattern 193). A hold is a row saying an invoice must not be paid yet: it records who proposed it, why, the evidence, and later who released it and why. A hold only blocks; nothing here moves money. The same decision cannot be recorded twice (a key built by code from the kind and the invoice), and a replayed turn records nothing new.
 
 ## What the agent owns, and what it gets
 
 | | What |
 |---|---|
 | **Gets from others, reads only** | Bank lines and balances, invoices, vendor names, vendor accounts, payment batches, emails |
-| **A person owns, the agent cannot write** | The ledger loads, vendor accounts, month sign-off, the answers a team scores a year against |
+| **A person owns, the agent cannot write** | The ledger loads, vendor accounts, the answers a team scores a year against |
 | **The agent writes, after a person approves** | A hold, and the lifting of a hold. Nothing else |
-| **Computed on demand, never stored** | Match outcomes, totals per currency, invoice balances, duplicate findings, batch verdicts, the open period |
+| **Computed on demand, never stored** | Match outcomes, totals per currency, invoice balances, duplicate findings, batch verdicts, the period an answer is about |
 | **The runtime's own records** | The conversation and its steps (so a turn can be resumed), which steps a turn ran, a record that a tool call already ran (so a replay writes nothing twice), the cost of each model call, traces of what the model saw |
 
 Every table carries `tenant`, and every statement names it. The tenant comes from the signed-in identity, never from an argument the model can set.
@@ -187,13 +183,12 @@ Every table carries `tenant`, and every statement names it. The tenant comes fro
 |---|---|---|---|
 | A bank statement | A person has an export | Daily to monthly | `make finance-statement` |
 | The mailbox | Cron | Every 15 minutes in the job's own example. A pass handles at most 50 messages and the first one looks back 24 hours | `scripts/jobs/mail_watch.py` |
-| The nightly close | Cron, after the statement is loaded | Once a night (the example is 01:30), for yesterday. The same day twice finds the run it already started | `scripts/jobs/finance_nightly_close.py` |
+| The daily bank check | Cron, after the statement is loaded | Once a night (the example is 01:30), for yesterday; a person can ask for the same worklist any time in the chat. The same day twice finds the run it already started | `scripts/jobs/finance_nightly_close.py` |
 | A payment batch | A person submits it | Each payment run | `make finance-screen`, `make finance-batch` |
-| A month's sign-off | A person | Monthly | `make finance-period` |
 | A question | A person | Any time | The chat |
-| An invoice or vendor load | A person exports from the ERP | At least before each close | `make finance-invoices` |
+| An invoice or vendor load | A person exports from the ERP | Before each payment run | `make finance-invoices` |
 
-Nothing here is real-time. The books are as fresh as the last file someone loaded.
+Nothing here is real-time. The books are as fresh as the last file someone loaded. Every trigger above is still a command a person or cron runs on the host; the next step is a container that starts them from events (a file dropped in a folder, an email, a schedule).
 
 ## How long it is kept
 
@@ -204,7 +199,7 @@ Nothing here is real-time. The books are as fresh as the last file someone loade
 | A stored email, body included | 30 days (`MAIL_RETENTION_DAYS`) |
 | A conversation and its steps | Until an operator sets `CHECKPOINT_RETENTION_DAYS`; it is off by default |
 | Usage records | 400 days by default |
-| A released hold, a month's events | Kept; they are the audit trail |
+| A released hold | Kept, with who released it and why: the audit trail |
 
 ## What a pilot needs from a customer
 
@@ -223,4 +218,4 @@ Nothing here is real-time. The books are as fresh as the last file someone loade
 4. **Real data and the model provider.** Nothing in the repository decides where a customer's figures may be sent, and the traces keep names and amounts.
 5. **No customer's file has been read**, and formats beyond the ones tried may differ. Footing refuses a misread file; it does not tell how often a real export would be refused.
 6. **No retention for the ledger or for traces,** and no export of everything held about one vendor.
-7. **A statement's opening is compared with the previous closing and a break is reported, never refused,** and invoices are not tied to a month (an invoice can still change in a signed-off one).
+7. **A statement's opening is compared with the previous closing and a break is reported, never refused,** and invoices are not tied to a month.

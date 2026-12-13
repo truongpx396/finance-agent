@@ -1,4 +1,4 @@
-"""What the payment run reads from the close assistant: `make finance-export ARGS="holds --tenant ecorp"`.
+"""What the payment run reads from the payment-control assistant: `make finance-export ARGS="holds --tenant ecorp"`.
 
 `holds` writes the open holds as CSV (the invoices the payment run must skip). It changes nothing: the assistant records a hold, a person carries it out. Needs Postgres (`make up`)
 and `make appdata-migrate` on an existing volume. (A `journal` file of recorded matches and a `done` step lived here and were dropped: the books record a match when it is made there.)

@@ -94,7 +94,7 @@ async def run(args: argparse.Namespace) -> int:
             print(f"{path.name} cannot be read as a statement: {exc}")
             code = max(code, 2)
             continue
-        except ValueError as exc:  # the store's refusals (a month already signed off, a different statement already on file): `StatementFileError` was caught above
+        except ValueError as exc:  # the store's refusals (a different statement already on file for the account and day): `StatementFileError` was caught above
             print(f"{path.name}: refused, nothing more stored from this file: {exc}")
             code = max(code, 1)
             continue

@@ -9,7 +9,7 @@ from app.domains.finance.ports import PendingAction
 class InMemoryActionStore:
     def __init__(self) -> None:
         self.rows: list[tuple[str, PendingAction, str, str]] = []  # (tenant, action, idempotency_key, tool_call_id): every row, whatever its status
-        self.status: dict[int, str] = {}  # id -> open | released | done; absent is open
+        self.status: dict[int, str] = {}  # id -> open | released; absent is open
         self.released: dict[int, tuple[str, str]] = {}  # id -> (released_by, why)
 
     async def record_action(
@@ -18,7 +18,6 @@ class InMemoryActionStore:
         proposed_by: str,
         kind: str,
         invoice_id: str,
-        bank_line_id: str | None,
         reason: str,
         amount: Decimal,
         currency: str,
@@ -29,7 +28,7 @@ class InMemoryActionStore:
         for owner, action, key, call in self.rows:
             if (owner == tenant and key == idempotency_key) or call == tool_call_id:
                 return action.id, False
-        action = PendingAction(len(self.rows) + 1, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, datetime.now(UTC), evidence)
+        action = PendingAction(len(self.rows) + 1, kind, invoice_id, reason, amount, currency, proposed_by, datetime.now(UTC), evidence)
         self.rows.append((tenant, action, idempotency_key, tool_call_id))
         return action.id, True
 

@@ -11,8 +11,6 @@ from app.domains.finance.ports import (
     ImportResult,
     LedgerInUseError,
     PendingAction,
-    PeriodClosedError,
-    PeriodStateError,
     StatementRefusedError,
     StoredBatch,
 )
@@ -23,12 +21,7 @@ from app.domains.finance.rules.reconciliation import (
     Invoice,
     InvoiceKind,
 )
-from app.domains.finance.rules.statements import (
-    PeriodState,
-    Statement,
-    period_of,
-    transition_refusal,
-)
+from app.domains.finance.rules.statements import Statement
 from app.platform.sql_store import get_connection
 
 
@@ -68,26 +61,9 @@ async def rejected_rows(tenant: str) -> list[tuple[str, str, str]]:
 
 
 async def _lock_ledger(conn: Any, tenant: str) -> None:
-    """One writer per tenant at a time, to the end of the transaction: a sign-off cannot slip in between an import's check of the months and its inserts."""
+    """One writer per tenant at a time, to the end of the transaction: two imports of overlapping files cannot interleave, and a replacement's check of the open holds and its delete
+    see the same rows."""
     await conn.execute("SELECT pg_advisory_xact_lock(hashtext('fin-ledger'), hashtext(%s))", [tenant])
-
-
-async def _refuse_new_lines_in_closed_months(conn: Any, tenant: str, lines: Sequence[BankLine]) -> None:
-    """A month that is reconciled or locked does not change: a line the ledger does not have yet is refused there. A line it already has is no change, so re-importing a statement is harmless."""
-    months = sorted({period_of(ln.posted) for ln in lines})
-    if not months:
-        return
-    cur = await conn.execute("SELECT period, state FROM fin_periods WHERE tenant = %s AND state <> 'open' AND period = ANY(%s)", [tenant, months])
-    closed = {row[0]: row[1] for row in await cur.fetchall()}
-    if not closed:
-        return
-    inside = [ln for ln in lines if period_of(ln.posted) in closed]
-    cur = await conn.execute("SELECT id FROM fin_bank_lines WHERE tenant = %s AND id = ANY(%s)", [tenant, [ln.id for ln in inside]])
-    known = {row[0] for row in await cur.fetchall()}
-    new = [ln for ln in inside if ln.id not in known]
-    if new:
-        which = ", ".join(f"{m} ({closed[m]})" for m in sorted({period_of(ln.posted) for ln in new}))
-        raise PeriodClosedError(f"{len(new)} new line(s) are dated in {which}: a signed-off month does not change")
 
 
 async def _insert_lines(conn: Any, tenant: str, lines: Sequence[BankLine]) -> tuple[int, int, list[str]]:
@@ -123,10 +99,9 @@ async def import_ledger(
 ) -> ImportResult:
     """Adds what is new and deletes nothing, so no open action can be orphaned. Idempotent on the ids (a retry or an overlapping export adds nothing twice): a bank line is
     keyed by the bank's own id and kept as it is (`DO NOTHING`; one that differs is reported, not overwritten), an invoice by the ERP's and updated when it differs, an alias
-    never moves to another vendor. A new line in a month that is signed off is refused (`PeriodClosedError`) and nothing is written."""
+    never moves to another vendor."""
     async with get_connection() as conn:
         await _lock_ledger(conn, tenant)
-        await _refuse_new_lines_in_closed_months(conn, tenant, lines)
         for vendor, names in vendors.items():
             for name in names:
                 await conn.execute("INSERT INTO fin_vendor_names (tenant, vendor, name) VALUES (%s, %s, %s) ON CONFLICT (tenant, name) DO NOTHING", [tenant, vendor, name])
@@ -169,7 +144,6 @@ async def import_statement(tenant: str, statement: Statement, lines: Sequence[Ba
     same account and last day that is already on file with other balances is refused, not replaced: a bank does not restate a closed statement."""
     async with get_connection() as conn:
         await _lock_ledger(conn, tenant)
-        await _refuse_new_lines_in_closed_months(conn, tenant, lines)
         cur = await conn.execute(
             "INSERT INTO fin_statements (tenant, account, currency, period_start, period_end, opening, closing, line_count) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (tenant, account, period_end) DO NOTHING RETURNING period_end",
@@ -193,36 +167,6 @@ async def statements(tenant: str) -> list[Statement]:
         return [Statement(account, currency, start, end, Decimal(opening), Decimal(closing)) for account, currency, start, end, opening, closing in await cur.fetchall()]
 
 
-async def period_states(tenant: str) -> dict[str, str]:
-    """`month -> reconciled | locked` for the months that are not open; a month with no row is open."""
-    async with get_connection() as conn:
-        cur = await conn.execute("SELECT period, state FROM fin_periods WHERE tenant = %s ORDER BY period", [tenant])
-        return dict(await cur.fetchall())
-
-
-async def set_period_state(tenant: str, period: str, target: str, changed_by: str) -> None:
-    """One step of a month's sign-off, with who took it. Naturally idempotent: the state it is already in changes nothing and records nothing. The read, the check and the write are one
-    transaction under the tenant's lock, so two people cannot both move a month from the state they both saw."""
-    async with get_connection() as conn:
-        await _lock_ledger(conn, tenant)
-        cur = await conn.execute("SELECT state FROM fin_periods WHERE tenant = %s AND period = %s", [tenant, period])
-        row = await cur.fetchone()
-        current, wanted = PeriodState(row[0]) if row else PeriodState.OPEN, PeriodState(target)
-        refusal = transition_refusal(current, wanted)
-        if refusal:
-            raise PeriodStateError(f"{period}: {refusal}")
-        if current is wanted:
-            return
-        await conn.execute(
-            "INSERT INTO fin_periods (tenant, period, state, changed_by) VALUES (%s, %s, %s, %s) "
-            "ON CONFLICT (tenant, period) DO UPDATE SET state = EXCLUDED.state, changed_by = EXCLUDED.changed_by, changed_at = now()",
-            [tenant, period, wanted.value, changed_by],
-        )
-        await conn.execute(
-            "INSERT INTO fin_period_events (tenant, period, from_state, to_state, changed_by) VALUES (%s, %s, %s, %s, %s)", [tenant, period, current.value, wanted.value, changed_by]
-        )
-
-
 async def replace_ledger(
     tenant: str,
     vendors: Mapping[str, Sequence[str]],
@@ -231,17 +175,12 @@ async def replace_ledger(
     rejected: Sequence[tuple[str, str, str]],
 ) -> None:
     """The tenant's whole ledger, replaced. Naturally idempotent: the delete and the inserts are one transaction, so a retry converges on the same rows. Refused, with nothing
-    deleted, while an open action points at an invoice or a line the new ledger does not have: the check and the delete are one transaction, so no action can slip in between."""
+    deleted, while an open hold points at an invoice the new ledger does not have: the check and the delete are one transaction, so no hold can slip in between."""
     async with get_connection() as conn:
         await _lock_ledger(conn, tenant)
-        cur = await conn.execute("SELECT period FROM fin_periods WHERE tenant = %s AND state <> 'open' ORDER BY period", [tenant])
-        signed_off = [row[0] for row in await cur.fetchall()]
-        if signed_off:
-            raise PeriodClosedError(f"{', '.join(signed_off)} are signed off: replacing the ledger would change them; import instead")
         cur = await conn.execute(
-            "SELECT id FROM fin_pending_actions WHERE tenant = %s AND status = 'open' "
-            "AND (NOT invoice_id = ANY(%s) OR (bank_line_id IS NOT NULL AND NOT bank_line_id = ANY(%s))) ORDER BY id",
-            [tenant, [inv.id for inv in invoices], [ln.id for ln in lines]],
+            "SELECT id FROM fin_pending_actions WHERE tenant = %s AND status = 'open' AND NOT invoice_id = ANY(%s) ORDER BY id",
+            [tenant, [inv.id for inv in invoices]],
         )
         orphaned = [int(row[0]) for row in await cur.fetchall()]
         if orphaned:
@@ -272,7 +211,6 @@ async def record_action(
     proposed_by: str,
     kind: str,
     invoice_id: str,
-    bank_line_id: str | None,
     reason: str,
     amount: Decimal,
     currency: str,
@@ -283,11 +221,11 @@ async def record_action(
     """One pending action, exactly once at the row. Two keys can refuse the insert: `tool_call_id` (this very call, replayed) and `(tenant, idempotency_key)` (the same decision
     proposed again under a new call id, which `idempotent()` cannot see). Either way nothing is inserted and the row already there is read back."""
     insert = (
-        "INSERT INTO fin_pending_actions (tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key, evidence) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id"
+        "INSERT INTO fin_pending_actions (tenant, kind, invoice_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key, evidence) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING id"
     )
     async with get_connection() as conn:
-        cur = await conn.execute(insert, [tenant, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key, evidence])
+        cur = await conn.execute(insert, [tenant, kind, invoice_id, reason, amount, currency, proposed_by, tool_call_id, idempotency_key, evidence])
         row = await cur.fetchone()
         if row is not None:
             return int(row[0]), True
@@ -302,12 +240,12 @@ async def record_action(
 
 async def open_actions(tenant: str, kind: str | None = None) -> list[PendingAction]:
     sql = (
-        "SELECT id, kind, invoice_id, bank_line_id, reason, amount, currency, proposed_by, created_at, evidence FROM fin_pending_actions "
+        "SELECT id, kind, invoice_id, reason, amount, currency, proposed_by, created_at, evidence FROM fin_pending_actions "
         "WHERE tenant = %s AND status = 'open' AND (%s::text IS NULL OR kind = %s) ORDER BY id"
     )
     async with get_connection() as conn:
         cur = await conn.execute(sql, [tenant, kind, kind])
-        return [PendingAction(id, k, inv, line, reason, Decimal(amount), ccy, by, at, ev) for id, k, inv, line, reason, amount, ccy, by, at, ev in await cur.fetchall()]
+        return [PendingAction(id, k, inv, reason, Decimal(amount), ccy, by, at, ev) for id, k, inv, reason, amount, ccy, by, at, ev in await cur.fetchall()]
 
 
 async def release_holds(tenant: str, invoice_id: str, released_by: str, reason: str) -> list[int]:
