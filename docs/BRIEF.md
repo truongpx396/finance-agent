@@ -37,7 +37,7 @@ Repo: https://github.com/truongpx396/finance-agent · what runs, in what order: 
 | **VendorAlert, Xero's Assurance dashboard** | Tell someone a supplier's bank account was edited: VendorAlert is a read-only Xero app that alerts the people you choose ([listing](https://apps.xero.com/sg/function/payments/app/vendoralert)); Xero says advisors see contacts whose bank details were edited in Assurance or the History and Notes report ([Xero ideas](https://productideas.xero.com/forums/939198-for-small-businesses/suggestions/45196966-bank-account-changes-report-showing-contact-s-name)). Xero's own change alert goes only to the person who made the edit ([Xero ideas](https://productideas.xero.com/forums/939198-for-small-businesses/suggestions/44961181-contact-email-notification-notify-all-users-or)) | Detection only: no hold on the vendor's invoices, no approval step, no record of who phoned which number or who lifted it |
 | **Trustpair, Eftsure** | Verify payee accounts; quote-only pricing ([Eftsure](https://eftsure.com/pricing)), Trustpair's own page says tailored to each enterprise ([Capterra](https://www.capterra.com/p/187396/Trustpair/)) | Priced and set up per company, not something a 15-person firm can price for forty clients |
 
-In three moments, for the payments a firm prepares: **before** (a bank-change email holds that vendor's invoices; releasing needs a recorded callback to a number the firm already had, and a release by someone other than the person who recorded it), **at the run** (a bank file with only the payments that passed the screen), **after** (every payment out traced to an approved run and the account it asked for, so one made around it, or sent elsewhere under the right name, is found). What a firm buys is the record: who phoned which number, when, and who lifted the hold.
+In three moments, for the payments a firm prepares: **before** (a bank-change email holds that vendor's invoices; releasing needs a recorded callback to a number the firm already had, and a release by someone other than the person who recorded it; a phone changed just before the email is a critical alert, and that new number is never the one called), **at the run** (a bank file with only the payments that passed the screen), **after** (every payment out traced to an approved run and the account it asked for, so one made around it, or sent elsewhere under the right name, is found). What a firm buys is the record: one printable page (or CSV) per hold with the email and when it arrived, who phoned which number, what the vendor said, and who lifted the hold and why.
 
 ## The rule, and what the model does
 
@@ -47,7 +47,7 @@ In three moments, for the payments a firm prepares: **before** (a bank-change em
 
 | | Cares about | What I'll show |
 |---|---|---|
-| **Managing partner** (owns the budget) | Cost per client, time to roll out, liability if it misses a fraud, what clients will think | A 4-week pilot on 3 clients, a fee of [[PRICE]], and a record the insurer asks for: who phoned which number, when, and who lifted the hold |
+| **Managing partner** (owns the budget) | Cost per client, time to roll out, liability if it misses a fraud, what clients will think | A 4-week pilot on 3 clients, a fee of [[PRICE]], and a one-page record per hold for the insurer: who phoned which number, when, and who lifted the hold |
 | **Systems lead** (technical expert) | Where numbers come from, how answers are checked, client data, whether it works | The rules in plain code, a statement that must foot, approvals and exactly-once writes, tests, and the limits below |
 
 ## Objections
@@ -64,6 +64,7 @@ In three moments, for the payments a firm prepares: **before** (a bank-change em
 - **The account a payment went to is checked only where the bank prints it.** MT940 and camt.053 do; many CSV exports do not, and the tool says how many payments it could not check.
 - **No bank has accepted the file yet.** It is SEPA `pain.001`, or NACHA (credits to checking, no balancing debit) for US dollars; the NACHA one is checked against the format's own arithmetic, not a bank's portal.
 - **"A second person" is the signed-in person of each conversation**, not whoever clicks approve.
+- **The evidence page is assembled from the records, not signed.** It shows what was recorded; it is not tamper-evident.
 - **No model has run the agent's choices** (investigators, holds, explanations); only first decisions on a small local model were tested earlier. The logic underneath is tested with no model.
 - **Built on my own runtime** (approvals, exactly-once writes, tracing). The finance domain is new for this exercise ([ORIGIN.md](ORIGIN.md)).
 
