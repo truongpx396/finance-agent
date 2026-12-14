@@ -3,6 +3,28 @@
 You do not run commands during the demo. A file is dropped, an email arrives, a person talks to the agent, a bank statement lands. The containers do the rest, and every step leaves a trace.
 The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [FINANCE_CLOSE.md](FINANCE_CLOSE.md).
 
+## The ten minutes
+
+| About | Show | Event below |
+|---|---|---|
+| 1 min | The books load from a dropped file: one bill is in twice, its number written two ways | 1 |
+| 1 min | A vendor's phone changes. The team is told, critical | 1b |
+| 2 min | A bank-change email arrives. A run starts on its own, the three invoices are held, the callback numbers are the ones on file before | 2 |
+| 2 min | *Prepare the payment run for everything due by 15 December.* The held invoices are left out, each with its reason | 3 |
+| 2 min | *I phoned PayStream...* then *Release the hold on B-5001*: refused, and why. *Show me the evidence record.* | 4, 4b |
+| 2 min | The bank statement lands with a payment nobody asked for, and one to the wrong account | 5, 5b |
+
+## The data's real problems, and what the agent does
+
+| In the data | What the agent does | Event |
+|---|---|---|
+| One bill entered twice, its number written two ways (`INV-5001`, `5001`) | Reads them as one invoice, holds both with the vendor's others | 1, 3 |
+| Two sources disagree on whom to call: the email's number, the books' number, and a phone changed just before | Alerts as critical, never offers the new number, and a hold lifts only after a call to the number on file before | 1b, 2, 4 |
+| A lookalike sender that failed authentication | Held back before any model reads it | 2 |
+| A payment made by hand around the run | Found as outside every run; a critical notice by count | 5 |
+| The right name and amount, the wrong account | Found as redirected, which a name match cannot see | 5b |
+| A statement that does not add up | Refused whole with how far off it is. Tested, not in the live script | `pytest`, `make finance-statement ARGS="--check"` |
+
 ## What has been checked, and what has not
 
 | | State |
