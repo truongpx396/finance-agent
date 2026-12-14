@@ -65,6 +65,7 @@ FINANCE_POLICY = ActionAllowlistPolicy(
             "trace_payments",
             "release_hold",
             "list_pending_actions",
+            "get_hold_evidence",
             "read_mail",
             "count_similar_mail",
         }

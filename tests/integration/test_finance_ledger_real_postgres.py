@@ -322,6 +322,20 @@ async def test_a_released_hold_leaves_the_open_list_keeps_who_and_why_and_gives_
     assert row == ("released", "approver", "the vendor confirmed by phone", f"hold_payment:ERP-1#released-{first}", "mail:VB-1")
 
 
+async def test_every_hold_on_an_invoice_is_read_back_open_or_released_with_who_released_it_and_only_for_its_tenant(ledger):
+    mine, other = _tenant(), _tenant()
+    first, _ = await _hold(ledger, mine, "ERP-1", who="controller", evidence="mail:VB-1")
+    await ledger.release_holds(mine, "ERP-1", "approver", "the vendor confirmed by phone")
+    second, _ = await _hold(ledger, mine, "ERP-1", who="controller", evidence="mail:VB-1")
+    await _hold(ledger, other, "ERP-1")
+
+    holds = await ledger.holds_on(mine, "ERP-1")
+
+    assert [(h.id, h.status, h.released_by, h.release_reason) for h in holds] == [(first, "released", "approver", "the vendor confirmed by phone"), (second, "open", None, None)]
+    assert holds[0].released_at is not None and holds[1].released_at is None and holds[0].evidence == "mail:VB-1" and holds[0].amount == Decimal("100.00")
+    assert await ledger.holds_on(mine, "ERP-2") == []
+
+
 async def test_a_release_touches_only_its_own_tenants_open_holds(ledger):
     mine, other = _tenant(), _tenant()
     await _hold(ledger, mine, "ERP-1")

@@ -109,6 +109,10 @@ class PendingAction:
     proposed_by: str
     created_at: datetime | None = None
     evidence: str | None = None  # what backs a claim the rules cannot re-derive: `mail:<id>` for a bank-details hold
+    status: str = "open"  # `open` or `released`; `open_actions` returns only the first
+    released_by: str | None = None
+    released_at: datetime | None = None
+    release_reason: str | None = None
 
 
 class ActionStore(Protocol):
@@ -131,6 +135,10 @@ class ActionStore(Protocol):
         ...
 
     async def open_actions(self, tenant: str, kind: str | None = None) -> list[PendingAction]: ...
+
+    async def holds_on(self, tenant: str, invoice_id: str) -> list[PendingAction]:
+        """Every hold ever recorded on the invoice, open or released, oldest first, with who released it and why: what an evidence record is made of."""
+        ...
 
     async def release_holds(self, tenant: str, invoice_id: str, released_by: str, reason: str) -> list[int]:
         """Lifts every open hold on the invoice and returns their ids; none open is `[]`. Naturally idempotent (only an open hold changes, and it changes once), and the released hold gives

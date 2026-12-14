@@ -6,7 +6,7 @@ approver of the domain before it runs (Principle II), and neither is `auto_appro
 by reference) and the amount are re-derived or checked in `usecases.py`, so a model that names an invoice the rules never doubted gets a refusal, not a row. A cron or other
 unattended job calls the use cases directly, never these tools. (`post_match` was dropped: the books record a match when it is made there, so a second record added nothing.)
 """
-from datetime import date
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Annotated
 
@@ -264,6 +264,38 @@ async def _list_pending_impl(ctx: SecurityCtx) -> str:
     return f"{len(rows)} open pending action(s):\n" + "\n".join(shown) + more + f"\nSource: fin_pending_actions ({len(rows)} open rows)."
 
 
+class HoldEvidenceArgs(BaseModel):
+    invoice_id: str = Field(..., description="The ERP invoice id whose holds to show, exactly as a tool printed it.", min_length=1, max_length=64)
+
+    @field_validator("invoice_id")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be empty")
+        return v.strip()
+
+
+async def _hold_evidence_impl(invoice_id: str, ctx: SecurityCtx) -> str:
+    text = await usecases.hold_evidence(ctx["tenant"], invoice_id, "text", datetime.now(UTC))
+    if text is None:
+        return f"No hold was ever recorded on invoice {invoice_id}; list_pending_actions shows the open ones."
+    return (
+        "Evidence record, from stored facts and the callback rule's reading of them (the text inside the frame came from an email or from notes people typed):\n"
+        + frame_untrusted(text)
+        + f"\nA printable page and a CSV of this record: GET /v1/finance/holds/{invoice_id}/evidence?format=html or csv."
+    )
+
+
+@tool(args_schema=HoldEvidenceArgs)
+async def get_hold_evidence(invoice_id: str, config: RunnableConfig) -> str:
+    """What can be shown about the holds on one invoice, open or released: when the vendor's email arrived, the numbers the firm already had, any phone or email replaced around it, who phoned
+    which number and what the vendor said, who lifted the hold and why, and whether that meets the callback rule. It reads and changes nothing."""
+    ctx = ctx_or_refuse(config, "get_hold_evidence")
+    if ctx is None:
+        return NO_CTX_REFUSAL
+    return await arun_with_timeout(_hold_evidence_impl, invoice_id, ctx)
+
+
 @tool
 async def list_pending_actions(config: RunnableConfig) -> str:
     """The holds already recorded and still waiting for the payment run. Look here before proposing a hold, so the same decision is not proposed twice."""
@@ -273,6 +305,6 @@ async def list_pending_actions(config: RunnableConfig) -> str:
     return await arun_with_timeout(_list_pending_impl, ctx)
 
 
-ACTION_TOOLS = [hold_payment, release_hold, record_callback, prepare_payment_run, list_pending_actions]
+ACTION_TOOLS = [hold_payment, release_hold, record_callback, prepare_payment_run, list_pending_actions, get_hold_evidence]
 
-ACTION_TOOL_CAPABILITIES = {"hold_payment": "mutating", "release_hold": "mutating", "record_callback": "mutating", "prepare_payment_run": "mutating", "list_pending_actions": "read_only"}
+ACTION_TOOL_CAPABILITIES = {"hold_payment": "mutating", "release_hold": "mutating", "record_callback": "mutating", "prepare_payment_run": "mutating", "list_pending_actions": "read_only", "get_hold_evidence": "read_only"}

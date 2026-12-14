@@ -32,6 +32,9 @@ from app.domains.finance.callbacks import (
 )
 from app.domains.finance.callbacks import record_callback as record_callback
 from app.domains.finance.export import HoldRow, holds_csv
+from app.domains.finance.hold_evidence import (
+    hold_evidence as hold_evidence,  # the evidence record of a hold, as a page, a CSV or lines (pattern 196)
+)
 from app.domains.finance.ledger_import import (
     LedgerFileCheck as LedgerFileCheck,  # an invoice file (pattern 192), read and checked before it is stored
 )

@@ -107,7 +107,7 @@ async def release_gate(tenant: str, principal: str, holds: Sequence[PendingActio
     for hold in holds:
         if hold.reason != _BANK_CHANGE:
             continue
-        mail_id = _mail_of(hold)
+        mail_id = mail_of(hold)
         if mail_id is None:
             return f"The hold on invoice {hold.invoice_id} has no email behind it, so there is nothing to confirm by phone."
         vendor = await _vendor_of(tenant, hold.invoice_id)
@@ -128,7 +128,7 @@ async def release_gate(tenant: str, principal: str, holds: Sequence[PendingActio
     return None
 
 
-def _mail_of(hold: PendingAction) -> str | None:
+def mail_of(hold: PendingAction) -> str | None:
     """The email a bank-details hold was proposed on (`mail:<id>` in its evidence), or None."""
     evidence = hold.evidence or ""
     return evidence.removeprefix("mail:") or None if evidence.startswith("mail:") else None
@@ -191,7 +191,7 @@ async def hold_notes(tenant: str, holds: Sequence[PendingAction]) -> dict[int, s
     ERP's own list. `hold id -> text`."""
     notes: dict[int, str] = {}
     for hold in holds:
-        mail_id = _mail_of(hold)
+        mail_id = mail_of(hold)
         if hold.reason != _BANK_CHANGE or mail_id is None:
             continue
         vendor = await _vendor_of(tenant, hold.invoice_id)
