@@ -21,6 +21,9 @@ from app.core.tool_schema import ToolArgs
 from app.core.untrusted import frame_untrusted
 from app.domains.finance import usecases
 from app.domains.finance.tools import MAX_LISTED, ctx_or_refuse, money
+from app.ports.outbound.notify import team_channel
+
+TEAM_CHANNEL = "finance-payments"  # the label the finance jobs post under too (scripts/jobs/finance_batch_screen.py), so one channel holds the whole story
 
 
 class HoldReason(StrEnum):
@@ -114,14 +117,18 @@ def _said(out: usecases.ActionOutcome, what: str) -> str:
     if out.status == "already_recorded":
         return f"Already recorded as pending action #{out.action_id}; nothing new was recorded."
     assert out.invoice is not None and out.amount is not None  # a recorded outcome always carries both
-    return (
+    said = (
         f"Recorded pending action #{out.action_id}: {what} for invoice {out.invoice.number} ({out.invoice.id}), {money(out.amount, out.invoice.currency)}. "
         "It is open; nothing was paid, posted or sent."
     )
+    return f"{said} ALERT: {out.sequence}." if out.sequence else said
 
 
 async def _hold_payment_impl(invoice_id: str, reason: str, mail_id: str | None, ctx: SecurityCtx, tool_call_id: str) -> str:
     out = await usecases.hold_payment(ctx["tenant"], ctx["principal"], invoice_id, reason, tool_call_id, mail_id)
+    if out.sequence_notice:
+        # The hold is already committed and a replay never gets here (`idempotent()` returns the first result), so the team is told once; the post never raises (a saga pivot, pattern 196).
+        await team_channel.get().post(TEAM_CHANNEL, out.sequence_notice, tenant=ctx["tenant"], domain="finance", severity="critical")
     return _said(out, f"hold payment ({reason})")
 
 

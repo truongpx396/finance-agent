@@ -48,8 +48,9 @@ def actions():
 
 
 @pytest.fixture
-def mailbox():
-    """The team mailbox with one message the checks filed as vendor billing (`VB-1`) and one filed as a complaint (`CO-1`): what a bank-details hold may name, and what it may not."""
+def mailbox(callbacks):
+    """The team mailbox with one message the checks filed as vendor billing (`VB-1`) and one filed as a complaint (`CO-1`): what a bank-details hold may name, and what it may not.
+    It brings an empty contact store: a bank-details hold reads the vendor's contacts to see whether they moved around the email (pattern 196)."""
     fake = InMemoryMailStore()
     fake.seed("ecorp", "VB-1", category="vendor_billing", sender="billing@umbrella.example")
     fake.seed("ecorp", "CO-1", category="complaint")
