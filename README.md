@@ -47,7 +47,7 @@ Everything arrives as files a person drops in a folder, plus a read-only mailbox
 
 ## ▶️ Run the demo
 
-The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo is started by events, not commands: a file dropped in a folder, an email, a person's question, a bank statement. What runs, in what order, and what has and has not been checked is [docs/DEMO.md](docs/DEMO.md).
+The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo shows the agent's work, not the files: a vendor's bank-change email held until a call is recorded, payment day written as a bank file, and what actually left the bank traced back to it. It is started by events (an email, a person's question, a bank statement), not commands. What runs, in what order, and what has and has not been checked is [docs/DEMO.md](docs/DEMO.md).
 
 ```bash
 # With no stack and no model (Python 3.13 only): the whole story's logic, through the real use cases.

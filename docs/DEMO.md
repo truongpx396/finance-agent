@@ -1,20 +1,24 @@
-# Demo: a payment control that starts from events
+# Demo: the agent working across the books, the vendor's email and the bank
 
-You do not run commands during the demo. A file is dropped, an email arrives, a person talks to the agent, a bank statement lands. The containers do the rest, and every step leaves a trace.
-The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [FINANCE_CLOSE.md](FINANCE_CLOSE.md).
+The ten minutes are the agent's work, not the files. The books (bills, vendors, last-paid accounts) are loaded **before** the meeting: say so in one sentence, and open the drop folder's `done/` only if asked. What is shown is three things, each a selling point:
+
+1. **It stops the wrong-account payment and keeps the proof.** A vendor's "new bank account" email starts the agent on its own. It checks the email, holds the vendor's bills and lists the numbers on file *before* the email to call. A release is refused until a call is recorded and a second person lifts it, and the record is one page for the managing partner or an insurer. *(events 2, 4, 4b)*
+2. **It does payment day across the books, vendors, holds and accounts.** Asked for a run, it screens every payment, writes one bank file with only the clean ones and says why each other bill was left out. *(event 3)*
+3. **It watches what actually left the bank and gives the bookkeeper one daily list.** The statement lands; it finds a payment no run asked for and one sent to another account, then answers *Give me today's worklist*. *(events 5, 5b)*
+
+You do not run commands during the demo: an email arrives, a person talks to the agent, a statement lands, and the containers do the rest. The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [FINANCE_CLOSE.md](FINANCE_CLOSE.md).
 
 **Two kinds of run.** A *payment run* (event 3) is a batch of payments that becomes one bank file; a person asks for it. A run that "starts on its own" (events 2 and 5) is an agent session started by an event; it reads and proposes, and pays nothing.
 
 ## The ten minutes
 
-| About | Show | Event below |
-|---|---|---|
-| 1 min | The books load from a dropped file shaped like a real export: rows that are not bills, a bill with no number, one bill in twice with its number written two ways. The team is told what was left out | 1 |
-| 1 min | A vendor's phone changes. The team is told, critical | 1b |
-| 2 min | A bank-change email arrives. A run starts on its own, the three invoices are held, the callback numbers are the ones on file before | 2 |
-| 2 min | *Prepare the payment run for everything due by 15 December.* The held invoices are left out, each with its reason | 3 |
-| 2 min | *I phoned PayStream...* then *Release the hold on B-5001*: refused, and why. *Show me the evidence record.* | 4, 4b |
-| 2 min | The bank statement lands with a payment nobody asked for, and one to the wrong account. Ask which bill was entered twice | 5, 5b |
+| About | The agent's work | Selling point | Event below |
+|---|---|---|---|
+| 30 s | **The attacker's first move.** A vendor's phone is changed in the books (a file is dropped; the books were loaded before the meeting). The team channel marks it critical | 1 | 1b |
+| 2 min | **The email.** The agent's run starts on its own. A lookalike sender is held back before any model reads it; the investigator reads the email's checks, the firm's payment policy and the insurer's condition; the agent proposes a hold on each of the three bills and names the numbers to call | 1 | 2 |
+| 2 min | **Payment day.** *Prepare the payment run for everything due by 15 December.* The bank file leaves the held bills out, each with its reason | 2 | 3 |
+| 2.5 min | **The proof.** *I phoned PayStream...*, then *Release the hold on B-5001* (refused, and why), then *Show me the evidence record* | 1 | 4, 4b |
+| 3 min | **After the money moves.** The statement lands with a payment nobody asked for and one to the wrong account. *Did we enter any bill twice?* then *Give me today's worklist* | 3 | 5, 5b |
 
 ## The data's real problems, and what the agent does
 
@@ -57,7 +61,7 @@ Open the web page (one domain: *Finance / Payment control*) and the RustFS conso
 
 ## The five events
 
-**1. A file is dropped.** Put `vendors.csv` then `bills.csv` under `finance-drop/inbox/vendors/` and `.../bills/` in the console.
+**1. A file is dropped (before the meeting; on request in it).** Put `vendors.csv` then `bills.csv` under `finance-drop/inbox/vendors/` and `.../bills/` in the console.
 Within ten seconds the team channel says: *Vendor list vendors.csv: 3 vendor(s), 6 phone or email added.* and
 *Bill file bills.csv: 6 invoice(s) and 0 credit note(s) read, 6 new, 0 already on file, 0 changed; 2 row(s) left out because they are not live bills (a void bill, a payment, a total line); 1 bill(s) have no number, so a bank's memo cannot name them and only their amount can place them.*
 Each file moves to `done/` with a note beside it, and the note lists each left-out row and why (`left out row 11: status 'Voided': not a live bill`, `left out row 12: a total line`).
@@ -125,6 +129,8 @@ Then ask: *Did we enter any bill twice?* (`find_duplicate_payments`, a read). It
 Invoices entered twice in the ERP (whole ledger, not only the period): 1.
 - INV-5001 (B-5001), 5001 (B-5003): PayStream, 1,240.00 EUR
 ```
+
+Then ask: *Give me today's worklist.* The `daily-bank-check` playbook tells the agent to make six reads in one step, put what was paid outside the control first, report the duplicate copies already held, send the `exception-investigator` out on lines nobody could place, and end with *Needs a person's decision*, each item naming who decides. The agent's wording is not rehearsed on any model; every figure in it is a tool's.
 
 **5b. The same payment, sent to the wrong account.** The name and the amount are the run's; only the account differs, which is what a name match cannot see. The made-up bank prints each payee's account, and `--redirect` sends one payment elsewhere:
 
