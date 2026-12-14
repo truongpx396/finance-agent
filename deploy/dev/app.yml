@@ -28,7 +28,7 @@ x-app-env: &app-env
   CHECKPOINTER_DATABASE_URL: postgresql://langfuse:langfuse@pgbouncer:6432/checkpointer
   APPDATA_DATABASE_URL: postgresql://langfuse:langfuse@pgbouncer:6432/appdata
   REDIS_URL: redis://redis:6379
-  MINIO_ENDPOINT: minio:9000
+  MINIO_ENDPOINT: rustfs:9000
   LANGFUSE_HOST: http://langfuse-web:3000
   # What a browser opens for a trace (the start card's link), not the container's name for it.
   LANGFUSE_PUBLIC_URL: ${LANGFUSE_PUBLIC_URL:-http://localhost:3000}
@@ -280,8 +280,8 @@ services:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
-      minio:
-        condition: service_started
+      rustfs:
+        condition: service_healthy
 
   # --- MCP gateway (profile `gateway`; `make front-door-up`; specs/017) ---
   # The app image with another command, so it lives here beside the roles that share the anchors above; the front door it sits behind (Casdoor, authlimit, Caddy) is gateway.yml.
@@ -411,8 +411,8 @@ services:
         # Its own profile (`gateway`): the bot needs the front door, but `docker compose --profile slack` alone must still parse. `make slack-up` enables both.
         required: false
 
-  # --- The finance jobs (profile `finance`; `make finance-jobs-up`; scripts/jobs/finance_jobs.py): the finance agent's own automation as one container. It looks at the drop folder in MinIO
-  # (a statement, the ERP's bills, the vendor list or a payment batch put under finance-drop/inbox/<kind>/, from the console on :9001 or any S3 client), runs the mail watcher on a timer, and starts the
+  # --- The finance jobs (profile `finance`; `make finance-jobs-up`; scripts/jobs/finance_jobs.py): the finance agent's own automation as one container. It looks at the drop folder in the object store (RustFS)
+  # (a statement, the ERP's bills, the vendor list or a payment batch put under finance-drop/inbox/<kind>/, from the console on :9001/rustfs/console/ or any S3 client), runs the mail watcher on a timer, and starts the
   # daily bank check, each a system run through the front door as the mail watcher's service account (`make mail-demo-setup` creates it and prints MAIL_WATCH_*). Like the bots it reaches the API and
   # Casdoor by their public names (Caddy's aliases) and trusts Caddy's local CA through CHANNEL_CA_FILE. Its health check is the loop's heartbeat, a tick every FINANCE_JOBS_TICK_SECONDS; a pass that
   # runs long beats between tasks, and the limit is raised above the longest a task may take (TASK_TIMEOUT_SECONDS, 240). ---
@@ -468,8 +468,8 @@ services:
         condition: service_healthy
       appdata-migrate:
         condition: service_completed_successfully
-      minio:
-        condition: service_started
+      rustfs:
+        condition: service_healthy
       caddy-gateway:
         condition: service_started
         # Its own profile (`gateway`): the jobs need the front door to start a run, but `docker compose --profile finance` alone must still parse. `make finance-jobs-up` enables both.

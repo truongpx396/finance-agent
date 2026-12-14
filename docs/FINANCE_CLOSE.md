@@ -30,7 +30,7 @@ QuickBooks and Xero already match the easy bank lines and close the month; this 
 | Investigators | `vendor-change-investigator`, `exception-investigator` (`subagents/`): read-only specialists the playbooks send out in parallel; their figures are held to the same rule |
 | The public web (each call waits for a person) | `web_search`, `read_vendor_page` |
 | Writes (approved) | `hold_payment`, `release_hold`, `record_callback`, `prepare_payment_run`; `list_pending_actions` reads them |
-| Jobs | `scripts/jobs/finance_jobs.py`: one container (`make finance-jobs-up`) that reads a drop folder in MinIO, runs the mail watcher and starts the daily check; the jobs it runs: `finance_drop.py`, `finance_daily_check.py`, `mail_watch.py`; `finance_batch_screen.py` for a batch by hand |
+| Jobs | `scripts/jobs/finance_jobs.py`: one container (`make finance-jobs-up`) that reads a drop folder in the object store (RustFS in dev), runs the mail watcher and starts the daily check; the jobs it runs: `finance_drop.py`, `finance_daily_check.py`, `mail_watch.py`; `finance_batch_screen.py` for a batch by hand |
 | Data in | `make finance-statement`, `make finance-invoices`, `make finance-screen accounts ...`; `make finance-load` (sample, dev only) |
 | The demo | `docs/DEMO.md`; `scripts/tools/finance_demo.py` (the demo client's files, and a made-up bank that turns a run into a statement); `tests/domains/finance/test_the_demo_story.py` (the whole story with no model) |
 

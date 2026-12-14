@@ -8,7 +8,7 @@ The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [F
 | | State |
 |---|---|
 | The whole story's logic: files load, a forged email holds a vendor's invoices, the run leaves them out, a vendor who says no keeps the hold, a payment made by hand anyway is found | **Tested with no model**: `pytest tests/domains/finance/test_the_demo_story.py -q`. The text below is what the tools said in that run |
-| The jobs container taking files from the drop folder | **Run once** against a real MinIO and Postgres (pattern 195); **not** through the front door |
+| The jobs container taking files from the drop folder | **Run once** against a real RustFS and Postgres (pattern 195); **not** through the front door |
 | The agent's own choices: sending the two investigators out in one step, quoting a document's title, proposing the holds, explaining | **Not rehearsed on any model.** `make prompt-check` has not been run on this prompt |
 | Slack and web approval cards, Langfuse traces, the mail watcher on a timer | **Not run in this setup** |
 
@@ -25,7 +25,7 @@ make finance-demo-files && make finance-demo-accounts        # the demo client's
 make finance-jobs-up                                         # the container: drop folder, mail watcher, daily check
 ```
 
-Open the web page (one domain: *Finance / Payment control*) and the MinIO console (http://localhost:9001, bucket `ingest-uploads`).
+Open the web page (one domain: *Finance / Payment control*) and the RustFS console (http://localhost:9001/rustfs/console/, bucket `ingest-uploads`, the keys in `.env.example`).
 
 ## The five events
 
@@ -108,4 +108,4 @@ a tool that reaches outside (`web_search`, `read_vendor_page`) waits for a perso
 - **The account a payment went to is checked only where the bank prints it**: MT940 and camt.053 do, many CSV exports do not, and the tool says how many payments it could not check (pattern 200).
 - **The bank file is SEPA `pain.001` and has not been uploaded to a bank**; there is no NACHA file (pattern 198).
 - **"A second person" is the signed-in person of each conversation**, not whoever clicks approve (pattern 196).
-- **The MinIO image the stack pulls no longer exists on Docker Hub.** It works where a copy is cached, and fails on a fresh machine (pattern 195).
+- **The dev object store is RustFS**, pinned by digest: it replaced MinIO, whose image is no longer published, and it is a young project (1.0 in 2026). Production uses Spaces. Files in an old MinIO volume are not carried over (pattern 195).

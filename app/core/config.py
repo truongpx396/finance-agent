@@ -463,8 +463,8 @@ class Settings(BillingSettings):
     subagent_timeout_seconds: int = 45
 
     # Object storage for uploaded documents (app/adapters/outbound/minio/object_store.py) —
-    # MinIO, self-hosted S3-compatible (docker-compose's `minio` service).
-    # Defaults match that service's own MINIO_ROOT_USER/MINIO_ROOT_PASSWORD.
+    # Any S3-compatible server: RustFS in the dev stack (docker-compose's `rustfs` service, whose root keys are these two), Spaces in production. The names say MINIO_ because the
+    # client is the MinIO SDK, which speaks plain S3.
     minio_endpoint: str = "localhost:9000"
     minio_access_key: str = "minioadmin"
     minio_secret_key: str = "minioadmin"

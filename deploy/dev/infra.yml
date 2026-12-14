@@ -115,20 +115,26 @@ services:
     volumes:
       - qdrant:/qdrant/storage
 
-  # --- S3-compatible object storage for uploads (app/adapters/outbound/minio/object_store.py). No healthcheck: the image has no curl, and object_store.py turns
-  # a not-ready MinIO into a clear upload-time error. ---
-  minio:
-    image: minio/minio:latest
+  # --- S3-compatible object storage for uploads and the finance drop folder (app/adapters/outbound/minio/object_store.py: the adapter's client speaks plain S3, so any S3 server is behind it;
+  # production uses Spaces). RustFS (Apache 2.0) replaced MinIO, whose image is no longer published on Docker Hub. Pinned by digest: the store holds what people uploaded, and a floating tag
+  # is how the last image went missing unseen. The root keys are the app's own MINIO_ACCESS_KEY/MINIO_SECRET_KEY, so the two cannot disagree. ---
+  rustfs:
+    image: rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
     restart: unless-stopped
-    command: ["server", "/data", "--console-address", ":9001"]
     ports:
       - "9000:9000"   # S3 API — app/adapters/outbound/minio/object_store.py talks to this
-      - "9001:9001"   # web console (http://localhost:9001) — browse uploads by hand
+      - "9001:9001"   # web console (http://localhost:9001/rustfs/console/; the root path answers 403) — browse and drop files by hand
     environment:
-      MINIO_ROOT_USER: minioadmin
-      MINIO_ROOT_PASSWORD: minioadmin
+      RUSTFS_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+      RUSTFS_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
     volumes:
-      - minio:/data
+      - rustfs:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 3s
 
   # --- LiteLLM proxy: single OpenAI-compatible endpoint for the app ---
   litellm:
@@ -198,5 +204,5 @@ volumes:
   postgres:
   redis:
   qdrant:
-  minio:
+  rustfs:
   open-webui:
