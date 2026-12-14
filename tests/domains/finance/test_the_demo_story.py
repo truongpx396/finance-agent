@@ -34,7 +34,7 @@ async def story(actions, callbacks, screen_store, runs, outbox, mailbox, monkeyp
     with ledger_store.overriding(InMemoryLedgerStore()):
         await usecases.import_vendor_contacts(T, "vendors.csv", demo.vendors_csv().encode(), FIRST_LOAD)  # the phones, on file since the first load, long before the email
         await usecases.import_vendor_file(T, "vendors.csv", demo.vendors_csv().encode())  # the names (and the same phones again: nothing new)
-        await usecases.import_invoice_file(T, "bills.csv", demo.bills_csv().encode(), options=InvoiceOptions(fmt=CSV_PRESETS["iso"], currency="EUR"))
+        await usecases.import_invoice_file(T, "bills.csv", demo.bills_csv().encode(), options=InvoiceOptions(fmt=CSV_PRESETS["de"], currency="EUR"))
         await usecases.import_vendor_accounts(T, demo.accounts())
         yield
 
@@ -55,7 +55,8 @@ async def test_the_files_load_into_the_books_the_way_the_demo_says(story):
     invoices = await ledger_store.get().invoices(T)
     contacts = await callback_store.get().contacts(T, "PayStream")
 
-    assert sorted(i.id for i in invoices) == ["B-3302", "B-5001", "B-5002", "B-5003", "B-7710"]
+    assert sorted(i.id for i in invoices) == ["B-3302", "B-4410", "B-5001", "B-5002", "B-5003", "B-7710"], "the voided bill and the total line of the export are not in the books"
+    assert [i.id for i in invoices if not i.number] == ["B-4410"], "one bill came with no number, and is kept, said, and not in the run the demo asks for (it is due after it)"
     assert {c.value for c in contacts if c.kind == "phone"} == {"+442079460100"} and all(c.baseline for c in contacts)
     assert [(g[0].id, g[1].id) for g in find_duplicate_invoices(invoices)] == [("B-5001", "B-5003")], "PayStream's first bill was entered twice (`INV-5001` and `5001`)"
 
@@ -125,7 +126,7 @@ async def test_a_payment_made_by_hand_anyway_is_found_on_the_next_statement_and_
     assert checked.ok and results[0].lines_added == 3
     assert sorted(t.payment.line.invoice_id for t in got.trace.traced) == ["B-3302", "B-7710"] and {t.how for t in got.trace.traced} == {"reference"}
     assert got.trace.account_unchecked == 0 and got.trace.redirected == [], "the made-up bank prints each payee's account, so the run's payments are checked to the account and not only to the name"
-    assert [(ln.counterparty, str(ln.amount)) for ln in got.trace.outside] == [("PayStream", "1240.00")], "the hold stopped the run, and someone paid PayStream by hand: this is the line the control exists to find"
+    assert [(ln.counterparty, str(ln.amount)) for ln in got.trace.outside] == [("PAYSTREAM", "1240.00")], "the hold stopped the run, and someone paid PayStream by hand: this is the line the control exists to find, under the capitals a bank prints"
     assert got.trace.problems == 1 and got.money_out == 3
 
 

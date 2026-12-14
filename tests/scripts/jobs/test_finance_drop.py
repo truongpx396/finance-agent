@@ -168,6 +168,41 @@ async def test_bills_and_the_vendor_list_go_in_and_are_told_as_counts(world):
     assert messages[0].startswith("Bill file bills-us.csv: 4 invoice(s) and 1 credit note(s) read, 5 new") and messages[1].startswith("Vendor list vendors.csv: 2 vendor(s), 2 phone or email added.")
 
 
+async def test_rows_that_are_not_bills_and_a_bill_with_no_number_are_told_by_count_and_listed_beside_the_file(world):
+    files, channel = world
+    put(files, "bills", "bills-us.csv", BILLS)
+
+    await run()
+
+    [notice] = channel.posted
+    assert "3 row(s) left out because they are not live bills" in notice["message"]
+    assert "1 bill(s) have no number, so a bank's memo cannot name them and only their amount can place them" in notice["message"]
+    assert not any(word in notice["message"] for word in ("Acme", "Globex", "Umbrella", "1,250", "12,400")), "counts only: no vendor and no amount reach the team channel"
+    [done] = where(files, "done")
+    note = files.objects[done + ".txt"].decode()
+    assert "left out row 9: status 'Voided': not a live bill" in note and "left out row 13: a total line" in note and "1 bill(s) have no number" in note
+
+
+async def test_the_demos_own_bill_export_is_read_as_a_german_client_writes_it_and_says_what_it_left_out(world, monkeypatch):
+    """Demo step 1 (docs/DEMO.md): a title above the header, `dd.mm.yyyy`, `1.240,00`, a voided bill and a total among the bills, one bill with no number, and PayStream's first bill twice (`INV-5001`, `5001`)."""
+    from scripts.tools import finance_demo as demo
+
+    monkeypatch.setattr(settings, "finance_drop_format", "de")
+    monkeypatch.setattr(settings, "finance_drop_currency", "EUR")
+    files, channel = world
+    put(files, "bills", "bills.csv", demo.bills_csv().encode())
+
+    moved, _ = await run()
+
+    assert moved == 1 and where(files, "refused") == []
+    [notice] = channel.posted
+    assert notice["message"] == (
+        "Bill file bills.csv: 6 invoice(s) and 0 credit note(s) read, 6 new, 0 already on file, 0 changed; 2 row(s) left out because they are not live bills (a void bill, a payment, a total line); "
+        "1 bill(s) have no number, so a bank's memo cannot name them and only their amount can place them."
+    )
+    assert sorted(i.id for i in await ledger_store.get().invoices("ecorp")) == ["B-3302", "B-4410", "B-5001", "B-5002", "B-5003", "B-7710"], "the voided bill and the total line are not in the books"
+
+
 async def test_a_batch_that_is_not_safe_starts_the_screening_run_and_the_notice_names_no_payee(world):
     files, channel = world
     await load("ecorp")
