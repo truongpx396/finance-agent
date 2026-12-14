@@ -34,6 +34,7 @@ python -m scripts.tools.finance_statement --check scenarios/statements/german-mt
 
 # The live demo: the containers do the work (see docs/DEMO.md, "Setup, once").
 make up-app && make front-door-up && make mail-demo-setup
+#   set MAIL_WATCH_*, ENABLED_DOMAINS, SYSTEM_RUN_DOMAINS and FINANCE_PAYER_* in .env first, and `make ingest`: docs/DEMO.md, "Setup, once"
 make finance-demo-files && make finance-demo-accounts && make finance-jobs-up
 #   then drop files in the RustFS console (http://localhost:9001/rustfs/console/), run `make mail-demo SCENARIO=13`, and talk to the agent on the web page.
 ```
@@ -42,29 +43,81 @@ Ask: *Prepare the payment run for everything due by 15 December.* · *Did anythi
 
 ## 🎯 Why it is different
 
-- **One check across the vendor's email, the books and the bank.** A "we changed our bank account" email holds that vendor's unpaid invoices; the payment run is screened against the books; the bank statement shows what was really paid. Payment apps see only the payments made through them, and the ERP's AI sees only one company's books.
+- **One check across the vendor's email, the books and the bank.** A "we changed our bank account" email holds that vendor's unpaid invoices until a callback to a number the firm already had is recorded; the payment run is screened against the books; the bank statement shows what was really paid, and to which account. Payment apps see only the payments made through them, and the ERP's AI sees only one company's books.
 - **No made-up numbers.** Plain code computes every figure and verdict. An answer that states a figure no tool returned is sent back ([pattern 180](docs/GRAPH_PATTERNS.md)). What the code cannot place goes to a person.
-- **Nothing moves money on its own.** The agent's only writes are a hold and its release, each approved by a person and recorded exactly once. It never pays, posts to the ERP or changes where a vendor is paid.
-- **It does not redo the ERP's job.** QuickBooks and Xero match the easy lines and close the month. This agent covers what they miss: a payment to an unconfirmed account, an invoice paid twice, and the lines no rule could place.
+- **Nothing moves money on its own.** The agent's only writes are a hold, its release, a recorded callback and a payment run (a bank file in the outbox), each approved by a person and recorded exactly once. It never pays, posts to the ERP, changes where a vendor is paid or contacts a vendor.
+- **It is not a better matcher.** QuickBooks and Xero match the easy lines and close the month. This agent matches bank lines only to find what a control needs after the money left: a payment no approved run asked for, or sent to another account than the run asked for, an invoice paid twice, and the lines no rule could place.
 
-```text
-email ─► hold ─┐
-books ─► screen the payment run ─► (a person approves) ─► bank statement ─► matched, paid twice, or for a person
+```mermaid
+flowchart LR
+  subgraph BEFORE["Before the money leaves"]
+    E["Vendor email:<br/>new bank details"] --> H["Hold the vendor's<br/>unpaid invoices"]
+    H --> C["Callback to a number<br/>on file before the email"]
+    C --> R["Release by a second person,<br/>or the hold stays"]
+  end
+  subgraph RUN["At the payment run"]
+    P["Invoices due, or a batch<br/>from another system"] --> S["Screen against the books<br/>and the open holds"]
+    S --> F["Bank file: clean payments only.<br/>A person uploads it, the client's<br/>signatory approves it in the bank"]
+  end
+  subgraph AFTER["After"]
+    T["Bank statement<br/>(must foot, or refused)"] --> X["Trace each payment out to its run<br/>and the account it asked for"]
+    X --> O["Outside every run, redirected,<br/>paid twice, or left for a person"]
+  end
+  H -. "held invoices stay out" .-> S
+  F --> T
 ```
 
 ## 📋 Status
 
 | | |
 |---|---|
-| **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own · a bank-change hold lifted only after a recorded callback by a second person · investigators (subagents) that read the firm's own documents, with a web search behind a person · the payment run: a bank file with only the payments the screen found clean, and every payment out traced back to an approved run and the account it asked for (a redirect is seen) · the number check · tests for each |
-| **Next** | The demo rehearsed on the hosted model · the approver's identity passed to the tools |
+| **Built** | Bank-change email → hold → recorded callback → release, with an evidence page per hold · a phone changed before the bank details is a critical alert · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · a payment run that writes the bank file (SEPA, or NACHA for US dollars) without held or unclean payments · every payment out traced to its run and account · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own
+| **Next** | The demo rehearsed on the hosted model · the approver's identity passed to the tools (so "a second person" means whoever approves) · reading vendor changes from QuickBooks, read-only, so a change made there starts the same hold |
 | **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
 
 What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
 
-## 🧮 How a line is decided
+## 🔍 Where a number comes from, and when a hold may lift
 
-`reconcile` pairs each bank line with an invoice by an invoice number in the memo (`INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice), a vendor name from a table a person can
+The two things a reviewer asks first. **A figure is a tool's result, never the model's**, and **a hold is lifted by rule, not by someone saying so**.
+
+```mermaid
+sequenceDiagram
+  actor Person
+  participant Model
+  participant Gate as Approval gate
+  participant Tool as Tool (plain code)
+  participant Ledger as Ledger (Postgres)
+  participant Check as Answer check
+  Person->>Model: Prepare the payment run for everything due by 15 December
+  Model->>Gate: prepare_payment_run (a date or invoice ids, never an amount)
+  Gate->>Person: a card saying in words what it would do
+  Person->>Gate: approves
+  Gate->>Tool: run it, exactly once
+  Tool->>Ledger: owed amounts, vendor accounts, open holds
+  Ledger-->>Tool: rows
+  Tool-->>Model: figures, verdicts, a Source line
+  Model->>Check: the answer
+  Check-->>Person: sent on, or sent back if it states a figure no tool returned
+  Note over Model,Tool: A read-only question (trace_payments, list_exceptions) skips the gate
+```
+
+```mermaid
+flowchart TD
+  A["Someone asks to lift a hold<br/>for changed bank details"] --> B{"A callback recorded<br/>for this email?"}
+  B -- no --> N1["Refused: phone a number on file<br/>before the email, then record the call"]
+  B -- yes --> C{"Did the vendor confirm<br/>the change?"}
+  C -- no --> N2["Refused: the hold stays"]
+  C -- yes --> D{"Number on file before the email,<br/>at least 7 days old unless it came with<br/>the first load, and not a swap made<br/>within 30 days before the email?"}
+  D -- no --> N3["Refused: that call does not count"]
+  D -- yes --> E{"Lifted by someone other than<br/>the person who recorded the call?"}
+  E -- no --> N4["Refused: a second person lifts it"]
+  E -- yes --> OK["An approver confirms and the release<br/>is recorded with who and why"]
+```
+
+## 🧮 How a bank line is decided
+
+This is the matching the *after* check stands on, not the product: it is how the daily check knows a payment was made twice, came short, or cannot be placed. `reconcile` pairs each bank line with an invoice by an invoice number in the memo (`INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice), a vendor name from a table a person can
 read and correct, and an exact amount. Every decision carries the sentence that justifies it, and anything it cannot settle is left for a person.
 
 | Outcome | Meaning |
@@ -82,7 +135,7 @@ The seeded month scores 1.00 on every outcome. **That is a regression guard, not
 
 ## 🛠️ The tools
 
-All five are `read_only`, tenant-scoped, take a period, a vendor or a batch id (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo,
+The tools below are `read_only`, tenant-scoped, take a period, a vendor, an invoice or a batch id (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo,
 the reason a row was refused) is returned inside the untrusted frame.
 
 | Tool | Answers |
@@ -92,6 +145,10 @@ the reason a row was refused) is returned inside the untrusted frame.
 | `find_duplicate_payments(start, end)` | Payments made a second time, the first payment, the amount that may be recoverable, and the ERP double entries |
 | `vendor_position(vendor)` | One vendor's invoices (settled, part-paid, open) and what is still owed per currency |
 | `screen_payment_batch(batch_id)` | A payment batch a person submitted, checked line by line against the books: a held or already-paid invoice, an unknown payee, an account that is not the one last paid; says whether the batch is safe to send |
+| `trace_payments(start, end)` | Each payment out of the bank against the approved payment runs: traced, outside every run, sent to another account than the run asked for, paid twice, or not yet seen |
+| `get_hold_evidence(invoice_id)` | One invoice's holds as an evidence record: the email and when it arrived, the number called, who called and what the vendor said, who released the hold and why |
+
+The writes are `hold_payment`, `release_hold`, `record_callback` and `prepare_payment_run`; each waits for a person's approval.
 
 Playbooks: [daily-bank-check](app/domains/finance/skills/daily-bank-check/SKILL.md) (the worklist, nightly or when asked), [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) (explains a batch that is not safe), [mail-vendor-bank-change](app/domains/finance/skills/mail-vendor-bank-change/SKILL.md) (holds a vendor's invoices after a bank-change email).
 
@@ -113,7 +170,7 @@ cp .env.example .env                                # then the keys it asks for
 make up                                             # Postgres, Redis, Qdrant, LiteLLM, Langfuse, ...
 # `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
 make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
-make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for the payment run to skip
+make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for a payables system that does not read this ledger (a payment run here already skips held invoices)
 make finance-screen ARGS="--tenant ecorp check batch.csv"  # screen a payment file (CSV or pain.001) before it goes to the bank: writes nothing, exit 1 when it is not safe
 make finance-invoices ARGS="--check --invoices bills.csv --currency USD --format us"   # read the ERP's invoices (one row per bill) and say what they hold: no database (drop --check and add --tenant ecorp to load them; --vendors adds the vendor list)
 make finance-statement ARGS="--check nov.sta"      # read a bank statement file (MT940, camt.053, CSV) and say whether it foots: no database, nothing stored (drop --check and add --tenant ecorp to import it)
@@ -134,9 +191,10 @@ From the [constitution](.specify/memory/constitution.md), whose non-negotiable p
 because the data is a company's bank lines.
 
 - 🏢 **Tenant isolation fails closed.** The tenant comes from the verified request, never from message text or a tool argument; every `fin_*` statement names it, and a test proves another tenant's agent reads nothing.
-- ✋ **Approval is mandatory.** Every tool declares `read_only`, `mutating` or `outward`; a write or an outward call pauses for a person. The finance reads are `read_only`; `hold_payment` and `release_hold` are `mutating`, wait for an approver, and are never auto-approvable.
-- 1️⃣ **A write happens once.** Mutating tools run through `app/core/tool_idempotency.py::idempotent` and a row-level unique key, so a retried or replayed call posts nothing twice. A match or a hold is also keyed by the decision itself (kind, invoice, line), so a replayed turn under a new call id records nothing new.
-- 🪪 **A bank-detail email never changes where a vendor is paid.** The watcher's fraud checks run first; the playbook only holds the vendor's unsettled invoices and tells the controller to confirm by phone on the number already on file. No tool edits a vendor.
+- ✋ **Approval is mandatory.** Every tool declares `read_only`, `mutating` or `outward`; a write or an outward call pauses for a person. The finance reads are `read_only`; `hold_payment`, `release_hold`, `record_callback` and `prepare_payment_run` are `mutating`, wait for an approver, and are never auto-approvable; `web_search` and `read_vendor_page` are `outward` and wait for a person too.
+- 1️⃣ **A write happens once.** Mutating tools run through `app/core/tool_idempotency.py::idempotent` and a row-level unique key, so a retried or replayed call posts nothing twice. A match or a hold is also keyed by the decision itself (kind, invoice, line), so a replayed turn under a new call id records nothing new, and a payment run is named by a digest of its payments, so preparing the same set twice is one run.
+- 🪪 **A bank-detail email never changes where a vendor is paid, and never lifts its own hold.** The watcher's fraud checks run first; the playbook only holds the vendor's unsettled invoices. A hold is released only after a recorded callback to a number the firm had before the email, by a person other than the one who recorded the call; a number that replaced another around the email is never offered as the one to call. No tool edits a vendor or its account.
+- 📤 **A file, not a payment.** A payment run writes a bank file with only the payments that passed the screen (held invoices are never in it). A person uploads it and the client's signatory approves it in the bank; nothing here sends it, and the next statement is traced back to the run and the account it asked for.
 - 🔢 **Figures come from tools.** An answer that states a number no tool returned this turn is sent back, and replaced if it repeats; the tools add up amounts per currency, so a total is a result and not a guess.
 - 🧾 **Text from outside is data.** A bank memo or a payer's name is framed as untrusted before the model sees it, and a test plants a closing tag in a memo to prove it cannot end the frame.
 
@@ -144,7 +202,7 @@ because the data is a company's bank lines.
 
 The finance domain is a plug-in to a general runtime inherited from graph-agent-core: one LangGraph graph (`app/agent/graph/`), a domain's tools and prompt supplied as a manifest and a plugin
 (`app/ports/outbound/domains.py`), ports and adapters for every external system (`app/ports/`, `app/adapters/`, wired in `app/bootstrap.py`), a Redis Streams queue with stateless workers, LiteLLM as the
-only model gateway, Postgres for the app's data, Langfuse and OpenTelemetry for traces, FastAPI plus a React web client, and a Go edge-auth front door (`services/authlimit/`). The rings, the ports and the tests that
+only model gateway, Postgres for the app's data, an S3-compatible object store (RustFS in dev) for the finance drop folder and the bank file, Langfuse and OpenTelemetry for traces, FastAPI plus a React web client, and a Go edge-auth front door (`services/authlimit/`). The rings, the ports and the tests that
 enforce the dependency rule are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md); the whole system as diagrams is [docs/ARCHITECTURE_DIAGRAMS.md](docs/ARCHITECTURE_DIAGRAMS.md).
 
 The four example domains it shipped with (`ecorp`, `support`, `ops`, `sales`) are still in `app/domains/` and run on the same graph; they are not part of this project's scope, and this README does not document them.
@@ -165,23 +223,26 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 
 | Path | What |
 |---|---|
-| `app/domains/finance/rules/reconciliation.py` | The matching rules: pure, standard library only |
-| `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
-| `postgres-init/39-finance-ledger.sql` · `40-finance-actions.sql` · `43-finance-statements.sql` · `45-finance-payment-screen.sql` · `46-finance-tidy.sql` · `49-finance-counterparty-account.sql` | The ledger, the holds, the bank statements, the vendor accounts and batches; 46 brings an older database to the same shape, 49 adds the account a bank line's money went to (`make appdata-migrate` applies them all) |
+| `app/domains/finance/rules/` | The pure rules, standard library only: `reconciliation.py` (matching), `callback.py` (whom to call, who may release), `payment_screen.py`, `payment_run.py` and `nacha.py` (the bank file), `run_trace.py` (payments out traced to a run and an account), `hold_evidence.py` (the evidence record), and the statement and ledger readers |
+| `app/domains/finance/` | The module: `ports.py` (the ledger port), `store.py` (Postgres), `usecases.py`, `tools.py` and `action_tools.py` (reads and approved writes), `callbacks.py`, `payment_run.py`, `hold_evidence.py`, `display.py`, `prompt.md`, `domain.py`, `skills/` |
+| `postgres-init/39-finance-ledger.sql` · `40-finance-actions.sql` · `43-finance-statements.sql` · `45-finance-payment-screen.sql` · `46-finance-tidy.sql` · `47-finance-callbacks.sql` · `48-finance-payment-runs.sql` · `49-finance-counterparty-account.sql` | The ledger, the holds, the bank statements, the vendor accounts and batches, the vendors' phones and the callbacks, the payment runs; 46 brings an older database to the same shape, 49 adds the account a bank line's money went to (`make appdata-migrate` applies them all) |
+| `scripts/jobs/finance_jobs.py` · `finance_drop.py` · `finance_daily_check.py` · `app/adapters/inbound/api/routers/finance.py` | The container that starts the work on its own (`make finance-jobs-up`): the drop folder, the mail watcher, the daily check · the evidence page and CSV of a hold (`GET /v1/finance/holds/{invoice_id}/evidence`) |
 | `scripts/tools/finance_sample.py` · `finance_load.py` · `finance_export.py` · `finance_screen.py` | The seeded month and its score · the loader (`make finance-load`) · the open holds for the payment run (`make finance-export`) · the payment-batch screen and the vendor accounts it compares with (`make finance-screen`) |
 | `app/domains/finance/rules/statement_files.py` · `app/domains/finance/statement_import.py` · `scripts/tools/finance_statement.py` · `finance_year.py` · `scenarios/statements/` | The MT940, camt.053 and CSV readers · the check that a file foots before it is stored · `make finance-statement` and `make finance-year` · bank files in real layouts (invented content) |
 | `app/domains/finance/rules/ledger_files.py` · `app/domains/finance/ledger_import.py` · `scripts/tools/finance_invoices.py` · `scenarios/ledger/` | The ERP's invoice and vendor files read one row per bill, nothing guessed · `make finance-invoices` · files in the shapes real exports take (invented content) |
 | `tests/domains/finance/rules/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
-| `docs/FINANCE_CLOSE.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | What is built and what is not · the data: where it comes from and where it goes · where this repository comes from |
+| `docs/BRIEF.md` · `docs/DEMO.md` · `docs/FINANCE_CLOSE.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | The one-page brief · what runs, in what order · what is built and what is not · the data: what comes in, what is kept, what goes out · where this repository comes from |
 
 ## 🚧 Known gaps
 
 - **No real data yet.** No customer's bank or ERP file has been read; the readers ran on other people's public sample files. A pilot's first week is `--check` on the client's own files.
-- **No live connections.** A person exports the bank statement and the ERP's bills as files.
-- **A hold is not enforced yet.** Nothing in a payment run reads the holds; writing the bank file with only safe payments is next.
+- **No live connections.** A person exports the bank statement and the ERP's bills as files, or drops them in a folder; there is no bank API and no QuickBooks connection.
+- **The hold stops what the firm prepares.** A client who pays straight from BILL, QuickBooks Bill Pay or a bank portal is not stopped, and a bank change made there is not seen yet.
+- **No bank has accepted the bank file.** It is SEPA `pain.001`, or NACHA for US dollars, checked against the format's own arithmetic, not a bank's portal.
+- **"A second person" is the signed-in person of the conversation,** not whoever clicks approve, and the evidence record is assembled from the rows: it is not tamper-evident.
 - **Model behaviour is barely tested.** Only first decisions, on a local model; the hosted `chat` model has not been run.
 
 ## 📚 Further reading
 
-[docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md) (this project) · [docs/ORIGIN.md](docs/ORIGIN.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/GRAPH_PATTERNS.md](docs/GRAPH_PATTERNS.md) (the graph, each pattern with the bug that motivated it) ·
+[docs/BRIEF.md](docs/BRIEF.md) · [docs/DEMO.md](docs/DEMO.md) · [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md) · [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md) (this project) · [docs/ORIGIN.md](docs/ORIGIN.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/GRAPH_PATTERNS.md](docs/GRAPH_PATTERNS.md) (the graph, each pattern with the bug that motivated it) ·
 [docs/TOOL_PATTERNS.md](docs/TOOL_PATTERNS.md) · [docs/ACCESS_PATTERNS.md](docs/ACCESS_PATTERNS.md) · [docs/README.md](docs/README.md) (the map of every pattern) · [.specify/memory/constitution.md](.specify/memory/constitution.md) · [deploy/README.md](deploy/README.md) (the runbook)
