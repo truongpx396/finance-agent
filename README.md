@@ -1,6 +1,6 @@
 <div align="center">
 
-<h1>💼 finance-agent</h1>
+<h1>💼 Finance Agent</h1>
 
 <h3>A payment-control agent that never does the arithmetic</h3>
 
