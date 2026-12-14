@@ -48,9 +48,23 @@ Ask: *Prepare the payment run for everything due by 15 December.* · *Did anythi
 - **Nothing moves money on its own.** The agent's only writes are a hold, its release, a recorded callback and a payment run (a bank file in the outbox), each approved by a person and recorded exactly once. It never pays, posts to the ERP, changes where a vendor is paid or contacts a vendor.
 - **It is not a better matcher.** QuickBooks and Xero match the easy lines and close the month. This agent matches bank lines only to find what a control needs after the money left: a payment no approved run asked for, or sent to another account than the run asked for, an invoice paid twice, and the lines no rule could place.
 
-```text
-email ─► hold ─► callback to a number on file ─► release (a second person) ─┐
-books ─► screen the payment run ─► bank file (a person uploads it) ─────────┴─► bank statement ─► traced to its run and account, paid twice, or for a person
+```mermaid
+flowchart LR
+  subgraph BEFORE["Before the money leaves"]
+    E["Vendor email:<br/>new bank details"] --> H["Hold the vendor's<br/>unpaid invoices"]
+    H --> C["Callback to a number<br/>on file before the email"]
+    C --> R["Release by a second person,<br/>or the hold stays"]
+  end
+  subgraph RUN["At the payment run"]
+    P["Invoices due, or a batch<br/>from another system"] --> S["Screen against the books<br/>and the open holds"]
+    S --> F["Bank file: clean payments only.<br/>A person uploads it, the client's<br/>signatory approves it in the bank"]
+  end
+  subgraph AFTER["After"]
+    T["Bank statement<br/>(must foot, or refused)"] --> X["Trace each payment out to its run<br/>and the account it asked for"]
+    X --> O["Outside every run, redirected,<br/>paid twice, or left for a person"]
+  end
+  H -. "held invoices stay out" .-> S
+  F --> T
 ```
 
 ## 📋 Status
@@ -62,6 +76,44 @@ books ─► screen the payment run ─► bank file (a person uploads it) ─�
 | **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
 
 What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
+
+## 🔍 Where a number comes from, and when a hold may lift
+
+The two things a reviewer asks first. **A figure is a tool's result, never the model's**, and **a hold is lifted by rule, not by someone saying so**.
+
+```mermaid
+sequenceDiagram
+  actor Person
+  participant Model
+  participant Gate as Approval gate
+  participant Tool as Tool (plain code)
+  participant Ledger as Ledger (Postgres)
+  participant Check as Answer check
+  Person->>Model: Prepare the payment run for everything due by 15 December
+  Model->>Gate: prepare_payment_run (a date or invoice ids, never an amount)
+  Gate->>Person: a card saying in words what it would do
+  Person->>Gate: approves
+  Gate->>Tool: run it, exactly once
+  Tool->>Ledger: owed amounts, vendor accounts, open holds
+  Ledger-->>Tool: rows
+  Tool-->>Model: figures, verdicts, a Source line
+  Model->>Check: the answer
+  Check-->>Person: sent on, or sent back if it states a figure no tool returned
+  Note over Model,Tool: A read-only question (trace_payments, list_exceptions) skips the gate
+```
+
+```mermaid
+flowchart TD
+  A["Someone asks to lift a hold<br/>for changed bank details"] --> B{"A callback recorded<br/>for this email?"}
+  B -- no --> N1["Refused: phone a number on file<br/>before the email, then record the call"]
+  B -- yes --> C{"Did the vendor confirm<br/>the change?"}
+  C -- no --> N2["Refused: the hold stays"]
+  C -- yes --> D{"Number on file before the email,<br/>at least 7 days old unless it came with<br/>the first load, and not a swap made<br/>within 30 days before the email?"}
+  D -- no --> N3["Refused: that call does not count"]
+  D -- yes --> E{"Lifted by someone other than<br/>the person who recorded the call?"}
+  E -- no --> N4["Refused: a second person lifts it"]
+  E -- yes --> OK["An approver confirms and the release<br/>is recorded with who and why"]
+```
 
 ## 🧮 How a bank line is decided
 
