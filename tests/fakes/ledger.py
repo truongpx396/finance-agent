@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from app.domains.finance.ports import ImportResult, StatementRefusedError
-from app.domains.finance.rules.reconciliation import BankLine, Invoice
+from app.domains.finance.rules.reconciliation import BankLine, Invoice, same_bank_line
 from app.domains.finance.rules.statements import Statement
 
 
@@ -111,10 +111,12 @@ class InMemoryLedgerStore:
             if ln.id not in kept:
                 kept[ln.id] = ln
                 lines_added += 1
-            elif kept[ln.id] != ln:
+            elif not same_bank_line(kept[ln.id], ln):
                 conflicting.append(ln.id)
             else:
                 same += 1
+                if ln.counterparty_account and not kept[ln.id].counterparty_account:
+                    kept[ln.id] = ln
         ledger.lines = list(kept.values())
         ledger.rejected = [r for r in ledger.rejected if r[0] not in {ln.id for ln in lines}]
         known_rejected = {r[0]: r for r in ledger.rejected}

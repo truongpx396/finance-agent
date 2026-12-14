@@ -20,7 +20,7 @@ Business email fraud is the second-largest reported cybercrime loss in the US: a
 | **Ramp, BILL** | Flag changed bank details in payments made *through them* ([Ramp](https://support.ramp.com/bill-pay-fraud)) | A firm that pays from a bank portal has none of that |
 | **Trustpair, Eftsure** | Verify payee accounts for large companies; quote-only pricing | Not sold to a 15-person firm |
 
-This agent is **not** a better matcher. It is one check across the vendor's email, the books and the bank, for the payments a firm prepares: **before** (a bank-change email holds that vendor's invoices; releasing needs a recorded callback by a second person), **at the run** (a bank file with only the payments that passed the screen), **after** (every payment out traced to an approved run, so one made around it is found).
+This agent is **not** a better matcher. It is one check across the vendor's email, the books and the bank, for the payments a firm prepares: **before** (a bank-change email holds that vendor's invoices; releasing needs a recorded callback by a second person), **at the run** (a bank file with only the payments that passed the screen), **after** (every payment out traced to an approved run and the account it asked for, so one made around it, or sent elsewhere under the right name, is found).
 
 ## The rule, and what the model does
 
@@ -43,7 +43,7 @@ This agent is **not** a better matcher. It is one check across the vendor's emai
 
 - **No real data yet.** The data is invented; no customer's file has been read. The readers ran on other people's public sample files. The pilot's first week is `--check` on a client's own files.
 - **Files, not live feeds.** A person exports the statement and the ERP's bills (or drops them in a folder). No bank API, no QuickBooks connection.
-- **A payment is traced by the payee's name, not the account it went to.** A payment redirected to another account under the right name is not seen.
+- **The account a payment went to is checked only where the bank prints it.** MT940 and camt.053 do; many CSV exports do not, and the tool says how many payments it could not check.
 - **SEPA `pain.001` only** (no NACHA), and the bank file has not been uploaded to a bank.
 - **"A second person" is the signed-in person of each conversation**, not whoever clicks approve.
 - **No model has run the agent's choices** (investigators, holds, explanations); only first decisions on a small local model were tested earlier. The logic underneath is tested with no model.

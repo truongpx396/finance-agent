@@ -107,5 +107,19 @@ async def test_a_payment_made_by_hand_anyway_is_found_on_the_next_statement_and_
 
     assert checked.ok and results[0].lines_added == 3
     assert sorted(t.payment.line.invoice_id for t in got.trace.traced) == ["B-3302", "B-7710"] and {t.how for t in got.trace.traced} == {"reference"}
+    assert got.trace.account_unchecked == 0 and got.trace.redirected == [], "the made-up bank prints each payee's account, so the run's payments are checked to the account and not only to the name"
     assert [(ln.counterparty, str(ln.amount)) for ln in got.trace.outside] == [("PayStream", "1240.00")], "the hold stopped the run, and someone paid PayStream by hand: this is the line the control exists to find"
     assert got.trace.problems == 1 and got.money_out == 3
+
+
+async def test_a_run_payment_the_bank_sent_to_another_account_is_found_even_though_the_name_and_the_amount_are_right(story, outbox):
+    await hold_paystream()
+    prepared = await usecases.prepare_run(T, "controller", [], date(2026, 12, 15), now=RUN_DAY)
+    payments = demo.redirect(demo.payments_of_run(outbox.objects[prepared.file_key]), ["Marlowe Print=NL91ABNA0417164300"])
+
+    checked, _ = await usecases.import_statement_file(T, "dec15.sta", demo.bank_statement(payments, day=date(2026, 12, 15)).encode())
+    got = await usecases.trace_period(T, date(2026, 12, 15), date(2026, 12, 15))
+
+    assert checked.ok
+    assert [(t.payment.line.invoice_id, t.bank.counterparty_account) for t in got.trace.redirected] == [("B-7710", "NL91ABNA0417164300")]
+    assert [t.payment.line.invoice_id for t in got.trace.traced] == ["B-3302"] and got.trace.problems == 1

@@ -5,7 +5,8 @@ A demo of a payment control needs a bank that pays what a run asked for and, onc
 - `files OUT_DIR` writes the vendor list and the bill export for the demo client (three vendors, PayStream among them: the vendor the mail demo's "we are changing our bank account" email is from).
 - `accounts --tenant T` records the accounts those vendors were last paid on (what a firm's payment history gives; an operator's act, never the agent's).
 - `bank RUN.xml --out statement.sta` reads the bank file a payment run wrote and writes the MT940 statement a bank would send for it: one money-out line per payment, carrying the run's reference in the
-  remittance text as a real bank does, plus any `--outside "Vendor=amount=memo"` payment nobody asked for. It foots by construction and the importer checks that it does.
+  remittance text and the payee's account as a real bank does, plus any `--outside "Vendor=amount=memo"` payment nobody asked for, and, with `--redirect "Vendor=IBAN"`, a run payment that the bank
+  sent to another account than the run asked for (the thing a name match cannot see). It foots by construction and the importer checks that it does.
 - `drop DIR` puts the files in the drop folder's inbox (the object store), where the finance jobs container picks them up; the MinIO console does the same by hand.
 
 Nothing here is a bank, a vendor or a real account: the names, numbers and IBANs are invented (the IBANs are the published test numbers).
@@ -66,38 +67,59 @@ def _comma(amount: Decimal) -> str:
     return f"{amount:.2f}".replace(".", ",")
 
 
-def bank_statement(payments: Sequence[tuple[str, Decimal, str]], *, day: date, opening: Decimal = Decimal("25000.00"), account: str = ACCOUNT_IBAN) -> str:
-    """The MT940 statement a bank would send for `day`: `(payee, amount, remittance text)` money out, each as a German `?NN` line (the layout the reader already takes). The closing balance is the opening
-    less what went out, so the statement foots, and a statement that did not foot would be refused by the importer, which is the point of it."""
+Payment = tuple[str, Decimal, str, str]  # payee, amount, remittance text, the payee's account as the bank prints it (empty: the bank prints none)
+
+
+def bank_statement(payments: Sequence[Payment | tuple[str, Decimal, str]], *, day: date, opening: Decimal = Decimal("25000.00"), account: str = ACCOUNT_IBAN) -> str:
+    """The MT940 statement a bank would send for `day`: `(payee, amount, remittance text, payee account)` money out, each as a German `?NN` line (the layout the reader already takes; `?31` is the
+    other side's account). The closing balance is the opening less what went out, so the statement foots, and a statement that did not foot would be refused by the importer, which is the point of it."""
     opened = day - timedelta(days=1)
     lines = [":20:DEMOBANK", f":25:{account[4:12]}/{account[12:]}", ":28C:0/1", f":60F:C{opened:%y%m%d}{CURRENCY}{_comma(opening)}"]
     total = Decimal(0)
-    for n, (payee, amount, remittance) in enumerate(payments, start=1):
+    for n, (payee, amount, remittance, *rest) in enumerate(payments, start=1):
         total += amount
         purpose = _mt940_field(f"SVWZ+{remittance}")
-        sub = ["?00ONLINE-UEBERWEISUNG", "?20EREF+NOTPROVIDED", *(f"?{21 + i}{part}" for i, part in enumerate(purpose[:8])), f"?32{payee[:27]}"]
+        other = f"?30COBADEFF?31{rest[0]}" if rest and rest[0] else ""
+        sub = ["?00ONLINE-UEBERWEISUNG", "?20EREF+NOTPROVIDED", *(f"?{21 + i}{part}" for i, part in enumerate(purpose[:8])), other, f"?32{payee[:27]}"]
         lines += [f":61:{day:%y%m%d}{day:%m%d}D{_comma(amount)}NTRFNONREF", f":86:{100 + n}" + "".join(sub)]
     lines += [f":62F:C{day:%y%m%d}{CURRENCY}{_comma(opening - total)}", "-"]
     return "\n".join(lines) + "\n"
 
 
-def payments_of_run(raw: bytes) -> list[tuple[str, Decimal, str]]:
-    """The payments a run's bank file asked for, as the bank would book them: `(payee, amount, remittance text)`. Read back through the same reader the screen uses."""
+def payments_of_run(raw: bytes) -> list[Payment]:
+    """The payments a run's bank file asked for, as the bank would book them: `(payee, amount, remittance text, account)`. Read back through the same reader the screen uses."""
     lines, unread = parse_batch("run.xml", raw)
     if unread:
         raise ValueError(f"the run file has {len(unread)} row(s) the reader could not use")
-    return [(ln.payee, ln.amount, ln.reference) for ln in lines]
+    return [(ln.payee, ln.amount, ln.reference, normalize_account(ln.account)) for ln in lines]
 
 
-def parse_outside(entries: Sequence[str]) -> list[tuple[str, Decimal, str]]:
-    out = []
+def parse_outside(entries: Sequence[str]) -> list[Payment]:
+    """A payment nobody asked for: `Vendor=amount=memo`, and the account it went to as a fourth part when the demo wants the bank to print one (`Vendor=amount=memo=IBAN`)."""
+    out: list[Payment] = []
     for entry in entries:
         payee, _, rest = entry.partition("=")
-        amount, _, memo = rest.partition("=")
+        amount, _, tail = rest.partition("=")
+        memo, _, account = tail.partition("=")
         if not payee.strip() or not amount.strip():
             raise SystemExit(f'--outside takes "Vendor=amount=memo": {entry!r} is not that')
-        out.append((payee.strip(), Decimal(amount), memo.strip() or "URGENT"))
+        out.append((payee.strip(), Decimal(amount), memo.strip() or "URGENT", normalize_account(account)))
     return out
+
+
+def redirect(payments: Sequence[Payment], entries: Sequence[str]) -> list[Payment]:
+    """The payments with the named payees' accounts replaced: `Vendor=IBAN`, where the vendor is how the payee's name begins (the run file carries the legal name, "Marlowe Print GmbH"). A name that
+    begins no payee is refused, so a typo is not a demo that quietly redirects nothing."""
+    wanted: list[tuple[str, str]] = []
+    for entry in entries:
+        name, _, account = entry.partition("=")
+        if not name.strip() or not account.strip():
+            raise SystemExit(f'--redirect takes "Vendor=IBAN": {entry!r} is not that')
+        wanted.append((name.strip().casefold(), normalize_account(account)))
+    for name, _ in wanted:
+        if not any(p[0].casefold().startswith(name) for p in payments):
+            raise SystemExit(f"--redirect names {name!r}, and no payment in the file is to a payee that begins so")
+    return [(payee, amount, remittance, next((a for n, a in wanted if payee.casefold().startswith(n)), account)) for payee, amount, remittance, account in payments]
 
 
 def _write_files(out_dir: Path) -> list[Path]:
@@ -146,6 +168,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     bank.add_argument("run_file", type=Path, help="the bank file a payment run wrote (pain.001)")
     bank.add_argument("--day", type=date.fromisoformat, required=True, help="the day the bank booked it, YYYY-MM-DD")
     bank.add_argument("--outside", action="append", default=[], help='a payment no run asked for: "Vendor=amount=memo" (repeatable)')
+    bank.add_argument("--redirect", action="append", default=[], help='a run payment the bank sent to another account: "Vendor=IBAN" (repeatable)')
     bank.add_argument("--out", type=Path, required=True)
     drop = sub.add_parser("drop", help="put the files in a directory into the drop folder's inbox (needs the object store)")
     drop.add_argument("directory", type=Path)
@@ -155,7 +178,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     elif args.command == "accounts":
         print(f"{asyncio.run(_accounts(args.tenant))} account(s) recorded for {args.tenant}")
     elif args.command == "bank":
-        payments = payments_of_run(args.run_file.read_bytes()) + parse_outside(args.outside)
+        payments = redirect(payments_of_run(args.run_file.read_bytes()), args.redirect) + parse_outside(args.outside)
         args.out.write_text(bank_statement(payments, day=args.day), encoding="utf-8")
         print(f"{args.out}: {len(payments)} payment(s) out, {sum(p[1] for p in payments)} {CURRENCY}")
     else:

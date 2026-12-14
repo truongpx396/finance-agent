@@ -95,7 +95,7 @@ async def _statement(tenant: str, name: str, raw: bytes) -> Outcome:
     traced = await usecases.trace_period(tenant, min(c.statement.start for c in check.statements), day)
     t = traced.trace
     problems = (
-        f" {len(t.outside)} payment(s) left the bank that no approved payment run asked for, {len(t.different)} for another amount than the run's and {len(t.twice)} twice."
+        f" {len(t.outside)} payment(s) left the bank that no approved payment run asked for, {len(t.redirected)} to another account than the run's, {len(t.different)} for another amount than the run's and {len(t.twice)} twice."
         if t.problems
         else ""
     )
@@ -105,6 +105,7 @@ async def _statement(tenant: str, name: str, raw: bytes) -> Outcome:
                 f"{len(check.statements)} statement(s) add up; {added} line(s) added, {unchanged} already on file.",
                 *check.gaps,
                 *(f"outside any run: {ln.id} {ln.posted} {ln.amount} {ln.currency} to {ln.counterparty}" for ln in t.outside),
+                *(f"to another account than the run's: {x.bank.id} {x.bank.amount} {x.bank.currency} to {x.bank.counterparty_account}, run {x.payment.run_id} asked for {x.payment.line.account}" for x in t.redirected),
                 *(f"another amount than the run's: {x.bank.id} {x.bank.amount} {x.bank.currency}, run {x.payment.run_id} asked {x.payment.line.amount}" for x in t.different),
                 *(f"twice under one reference: {x.bank.id} {x.bank.amount} {x.bank.currency}, run {x.payment.run_id}" for x in t.twice),
             ]

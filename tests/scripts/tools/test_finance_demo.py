@@ -33,20 +33,34 @@ def test_every_account_and_the_paying_account_are_ibans_with_correct_check_digit
 
 
 def test_a_statement_for_a_run_foots_and_reads_back_as_the_same_payments_with_the_runs_reference_whole():
-    payments = [("Marlowe Print", Decimal("420.00"), "INV-7710 abc123abc123-001"), ("Hollis Freight", Decimal("2300.00"), "INV-3302 abc123abc123-002")]
+    payments = [("Marlowe Print", Decimal("420.00"), "INV-7710 abc123abc123-001", "GB82WEST12345698765432"), ("Hollis Freight", Decimal("2300.00"), "INV-3302 abc123abc123-002", "")]
 
     checked = check_statement_file("s.sta", demo.bank_statement(payments, day=date(2026, 12, 15)).encode())
 
     assert checked.ok and checked.statements[0].statement.closing == Decimal("22280.00")
-    assert [(ln.counterparty, ln.amount, ln.memo) for ln in checked.statements[0].lines] == [(p, a, m) for p, a, m in payments], "a reference cut across two subfields is put back whole"
+    assert [(ln.counterparty, ln.amount, ln.memo) for ln in checked.statements[0].lines] == [(p, a, m) for p, a, m, _ in payments], "a reference cut across two subfields is put back whole"
+    assert [ln.counterparty_account for ln in checked.statements[0].lines] == ["GB82WEST12345698765432", ""], "the bank prints the payee's account where it has one"
 
 
 def test_a_payment_nobody_asked_for_is_part_of_the_statement_and_a_malformed_entry_is_refused():
     out = demo.parse_outside(["PayStream=1240.00=URGENT", "Marlowe Print=5.00"])
 
-    assert out == [("PayStream", Decimal("1240.00"), "URGENT"), ("Marlowe Print", Decimal("5.00"), "URGENT")]
+    assert out == [("PayStream", Decimal("1240.00"), "URGENT", ""), ("Marlowe Print", Decimal("5.00"), "URGENT", "")]
+    assert demo.parse_outside(["PayStream=1240.00=URGENT=nl91 abna 0417 1643 00"]) == [("PayStream", Decimal("1240.00"), "URGENT", "NL91ABNA0417164300")]
     with pytest.raises(SystemExit, match="Vendor=amount=memo"):
         demo.parse_outside(["PayStream"])
+
+
+def test_a_redirect_changes_only_the_named_payees_account_and_a_name_that_matches_nothing_is_refused():
+    run = [("Marlowe Print", Decimal("420.00"), "INV-7710 r-001", "GB82WEST12345698765432"), ("Hollis Freight", Decimal("2300.00"), "INV-3302 r-002", "FR1420041010050500013M02606")]
+
+    moved = demo.redirect(run, ["Marlowe Print=nl91 abna 0417 1643 00"])
+
+    assert [p[3] for p in moved] == ["NL91ABNA0417164300", "FR1420041010050500013M02606"]
+    with pytest.raises(SystemExit, match="marlowe prnt"):
+        demo.redirect(run, ["Marlowe Prnt=NL91ABNA0417164300"])
+    with pytest.raises(SystemExit, match="Vendor=IBAN"):
+        demo.redirect(run, ["Marlowe Print"])
 
 
 def test_the_files_command_writes_what_the_functions_return(tmp_path):

@@ -45,7 +45,7 @@ def appdata_url() -> str:
 
 @pytest.fixture
 async def ledger(monkeypatch, appdata_url):
-    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql", "47-finance-callbacks.sql", "48-finance-payment-runs.sql"):
+    for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql", "47-finance-callbacks.sql", "48-finance-payment-runs.sql", "49-finance-counterparty-account.sql"):
         await reapply(appdata_url, script)  # the cached container may predate them (46 brings an older shape up to date); twice is safe
 
     @asynccontextmanager
@@ -189,7 +189,7 @@ async def test_a_row_written_the_old_way_reads_as_a_payment_out_on_the_main_acco
     [line] = await ledger.bank_lines(tenant, date(2026, 12, 31))
     [invoice] = await ledger.invoices(tenant)
 
-    assert (line.direction, line.account) == (Direction.OUT, "main")
+    assert (line.direction, line.account, line.counterparty_account) == (Direction.OUT, "main", "")
     assert (invoice.kind, invoice.issued, invoice.due) == (InvoiceKind.INVOICE, None, None)
 
 
@@ -215,6 +215,32 @@ async def test_a_line_id_that_arrives_again_on_another_account_is_reported_not_s
 
     assert result.lines_conflicting == ("1",)
     assert await ledger.bank_lines(tenant, date(2026, 12, 31)) == [main]
+
+
+async def test_the_counterpartys_account_survives_a_round_trip_and_a_replacement(ledger):
+    tenant = _tenant()
+    paid = BankLine("B-5", date(2026, 11, 5), Decimal("50.00"), "EUR", "INV-5", "ACME CORP", Direction.OUT, "main", "DE89370400440532013000")
+
+    await ledger.import_ledger(tenant, VENDORS, [], [paid], [])
+    assert await ledger.bank_lines(tenant, date(2026, 12, 31)) == [paid]
+
+    await ledger.replace_ledger(tenant, VENDORS, [], [paid], [])
+    assert await ledger.bank_lines(tenant, date(2026, 12, 31)) == [paid]
+
+
+async def test_a_line_imported_before_the_column_is_filled_in_when_read_again_and_two_different_accounts_are_a_conflict(ledger):
+    tenant = _tenant()
+    older = BankLine("B-6", date(2026, 11, 6), Decimal("60.00"), "EUR", "INV-6", "ACME CORP")
+    await ledger.import_ledger(tenant, VENDORS, [], [older], [])
+
+    filled = await ledger.import_ledger(tenant, VENDORS, [], [BankLine("B-6", date(2026, 11, 6), Decimal("60.00"), "EUR", "INV-6", "ACME CORP", Direction.OUT, "main", "DE89370400440532013000")], [])
+    assert (filled.lines_added, filled.lines_unchanged, filled.lines_conflicting) == (0, 1, ())
+    assert [ln.counterparty_account for ln in await ledger.bank_lines(tenant, date(2026, 12, 31))] == ["DE89370400440532013000"]
+
+    bank_without = await ledger.import_ledger(tenant, VENDORS, [], [older], [])
+    other = await ledger.import_ledger(tenant, VENDORS, [], [BankLine("B-6", date(2026, 11, 6), Decimal("60.00"), "EUR", "INV-6", "ACME CORP", Direction.OUT, "main", "NL91ABNA0417164300")], [])
+    assert bank_without.lines_conflicting == () and other.lines_conflicting == ("B-6",)
+    assert [ln.counterparty_account for ln in await ledger.bank_lines(tenant, date(2026, 12, 31))] == ["DE89370400440532013000"], "an account on file is never replaced"
 
 
 async def test_a_changed_due_date_updates_the_invoice(ledger):

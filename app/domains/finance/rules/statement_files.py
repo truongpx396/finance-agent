@@ -17,6 +17,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from app.core import xml_read
+from app.domains.finance.rules.payment_screen import normalize_account
 from app.domains.finance.rules.reconciliation import (
     BankLine,
     Direction,
@@ -160,8 +161,18 @@ def _entry_date(value_day: date, mmdd: str) -> date:
         raise RowError(f"entry date {mmdd!r} is not a day") from None
 
 
-def _mt_details(info: str) -> tuple[str, str]:
-    """`(counterparty, memo)` from a line's `:86:`. The text is the bank's, cut into lines of its own length, and is put back together as the standard says: no separator
+_ACCOUNT_SHAPE = re.compile(r"(?=[A-Z0-9]*\d)[A-Z0-9]{5,34}")  # letters and digits, at least one digit: "KEINE ANGABE" is a bank saying nothing, not an account
+
+
+def _other_account(raw: str) -> str:
+    """The account a bank printed for the other side of a line, normalized (docs/TOOL_PATTERNS.md 200). Empty when what is there is not shaped like an account: banks put a name, a code or a
+    masked number in the same places, and an account that was not read is better than one that was made up."""
+    text = normalize_account(raw)
+    return text if _ACCOUNT_SHAPE.fullmatch(text) else ""
+
+
+def _mt_details(info: str) -> tuple[str, str, str]:
+    """`(counterparty, memo, counterparty account)` from a line's `:86:`. The text is the bank's, cut into lines of its own length, and is put back together as the standard says: no separator
     (a cut can fall inside an invoice number). Three shapes are read: German `?NN` subfields, SWIFT `/KEY/` tags, and free text (which names no counterparty)."""
     flat = "".join(info.split("\n"))
     if re.match(r"^\d{3}\?\d{2}", flat) or flat.startswith("?00"):
@@ -169,15 +180,15 @@ def _mt_details(info: str) -> tuple[str, str]:
         sub = {parts[i]: parts[i + 1] for i in range(1, len(parts) - 1, 2)}
         memo = "".join(sub.get(f"{n}", "") for n in (*range(20, 30), *range(60, 64)))
         purpose = _SEPA_PURPOSE.search(memo)
-        return (sub.get("32", "") + sub.get("33", "")).strip(), (purpose.group(1) if purpose else memo).strip()
+        return (sub.get("32", "") + sub.get("33", "")).strip(), (purpose.group(1) if purpose else memo).strip(), _other_account(sub.get("31", ""))
     if re.match(rf"^{_KEY}", flat):
         name = re.search(rf"/NAME/(.*?)(?={_KEY}|$)", flat)
         remi = re.search(rf"/REMI/(.*?)(?={_KEY}|$)", flat)
         memo = re.sub(r"^/?(?:USTD|STRD)/+", "", remi.group(1)).strip(" /") if remi else ""
         cntp = re.search(rf"/CNTP/(.*?)(?={_KEY}|$)", flat)  # ING names the counterparty as /CNTP/<iban>/<bic>/<name>/<city>
         party = name.group(1).strip(" /") if name else (cntp.group(1).split("/")[2].strip() if cntp and cntp.group(1).count("/") >= 2 else "")
-        return party, memo
-    return "", flat.strip()
+        return party, memo, _other_account(cntp.group(1).split("/")[0]) if cntp else ""
+    return "", flat.strip(), ""
 
 
 def _mt_blocks(tags: Sequence[tuple[str, str]]) -> list[_Block]:
@@ -251,10 +262,10 @@ def _mt_statement(block: _Block) -> ParsedStatement:
             continue
         owner_ref, _, bank_ref = rest.partition("//")
         ident = bank_ref.strip() or ("" if owner_ref.strip().upper() in ("", "NONREF") else owner_ref.strip())
-        counterparty, memo = _mt_details(info)
+        counterparty, memo, other_account = _mt_details(info)
         # C credit and RD (reversal of a debit) are money in; D debit and RC (reversal of a credit) money out. A wrong reading here is a statement that does not foot.
         direction = Direction.IN if mark in ("C", "RD") else Direction.OUT
-        lines.append(BankLine(ident or f"{closing_day:%Y%m%d}-{n:04d}", posted, money, currency, memo, counterparty, direction, block.account))
+        lines.append(BankLine(ident or f"{closing_day:%Y%m%d}-{n:04d}", posted, money, currency, memo, counterparty, direction, block.account, other_account))
     return ParsedStatement(block.account, currency, _start(opening_day, lines), closing_day, opening, closing, _dedupe(lines), tuple(unread), tuple(notes))
 
 
@@ -293,6 +304,12 @@ def _camt_balance(bal: xml_read.Node, where: str) -> tuple[date, str, Decimal]:
 def _party(tx: xml_read.Node, side: str) -> str:
     party = xml_read.first(xml_read.first(tx, "RltdPties"), side)
     return xml_read.text(xml_read.first(party, "Nm")) or xml_read.text(xml_read.first(party, "Pty", "Nm"))
+
+
+def _party_account(tx: xml_read.Node, side: str) -> str:
+    """The IBAN, or else the other account id, of the debtor or creditor (`side` is `Dbtr` or `Cdtr`) of one transaction."""
+    acct = xml_read.first(xml_read.first(tx, "RltdPties"), f"{side}Acct", "Id")
+    return _other_account(xml_read.text(xml_read.first(acct, "IBAN")) or xml_read.text(xml_read.first(acct, "Othr", "Id")))
 
 
 def _camt_memo(ntry: xml_read.Node, txs: list[xml_read.Node]) -> str:
@@ -354,11 +371,14 @@ def _camt_statement(stmt: xml_read.Node) -> ParsedStatement:
             continue
         direction = Direction.IN if indicator == "CRDT" else Direction.OUT  # a reversal (RvslInd) is read as booked; a wrong reading is a statement that does not foot
         txs = list(xml_read.descendants(ntry, "TxDtls"))
-        names = [_party(tx, "Dbtr" if direction is Direction.IN else "Cdtr") for tx in txs]
+        side = "Dbtr" if direction is Direction.IN else "Cdtr"
+        names = [_party(tx, side) for tx in txs]
         counterparty = names[0] if names and len(set(names)) == 1 else ""  # a batch booking has no single counterparty
+        accounts = {_party_account(tx, side) for tx in txs}
+        other_account = accounts.pop() if len(accounts) == 1 else ""  # nor a single account
         ident = xml_read.text(xml_read.first(ntry, "AcctSvcrRef")) or xml_read.text(xml_read.first(ntry, "NtryRef"))
         ident = ident or (xml_read.text(xml_read.first(txs[0], "Refs", "AcctSvcrRef")) if txs else "")
-        lines.append(BankLine(ident or f"{closing_day:%Y%m%d}-{n:04d}", posted, money, entry_currency, _camt_memo(ntry, txs), counterparty, direction, account))
+        lines.append(BankLine(ident or f"{closing_day:%Y%m%d}-{n:04d}", posted, money, entry_currency, _camt_memo(ntry, txs), counterparty, direction, account, other_account))
     return ParsedStatement(account, currency, _start(opening_day, lines), closing_day, opening, closing, _dedupe(lines), tuple(unread), tuple(notes))
 
 
@@ -388,6 +408,9 @@ _COLUMNS: dict[str, tuple[str, ...]] = {
     "counterparty": ("counterparty", "counterparty_name", "name", "merchant", "auftraggeber_beguenstigter", "beguenstigter_zahlungspflichtiger", "beg_nstigter_zahlungspflichtiger", "beneficiary_name"),  # the last two spellings of a Sparkasse export
     "payer": ("payer", "payer_name", "sender", "from"),
     "payee": ("payee", "payee_name", "beneficiary", "recipient", "to"),
+    "counterparty_account": ("counterparty_iban", "counterparty_account", "beneficiary_iban", "beneficiary_account", "creditor_iban", "kontonummer_iban", "iban_beguenstigter", "iban_beg_nstigter"),  # Sparkasse: Kontonummer/IBAN
+    "payer_account": ("payer_iban", "payer_account", "debtor_iban", "sender_iban", "sender_account"),
+    "payee_account": ("payee_iban", "payee_account", "recipient_iban", "recipient_account"),
     "id": ("id", "transaction_id", "transferwise_id", "bank_reference", "bank_ref", "reference_id", "txn_id", "reference_number", "trace_number", "ref"),
     "balance": ("balance", "running_balance", "running_bal", "balance_after", "saldo"),
     "currency": ("currency", "ccy", "cur", "waehrung", "w_hrung"),
@@ -511,7 +534,8 @@ def parse_statement_csv(text: str, options: CsvOptions) -> ParsedStatement:
             continue
         memo = " ".join(dict.fromkeys(row[i].strip() for i in memo_cols if i < len(row) and row[i].strip()))
         counterparty = cell.get("counterparty", "").strip() or cell.get("payer" if direction is Direction.IN else "payee", "").strip()  # Wise names the payer of money in and the payee of money out
-        line = BankLine(cell.get("id", "").strip() or f"{posted:%Y%m%d}-{n:04d}", posted, money, currency, memo, counterparty, direction, options.account)
+        other_account = _other_account(cell.get("counterparty_account", "") or cell.get("payer_account" if direction is Direction.IN else "payee_account", ""))
+        line = BankLine(cell.get("id", "").strip() or f"{posted:%Y%m%d}-{n:04d}", posted, money, currency, memo, counterparty, direction, options.account, other_account)
         kept.append((line, money if direction is Direction.IN else -money, balance))
     if not kept and not unread:
         raise StatementFileError("the file has no money movement")

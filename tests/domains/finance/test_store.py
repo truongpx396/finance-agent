@@ -62,7 +62,7 @@ async def test_every_read_names_the_tenant(monkeypatch):
 
 
 async def test_amounts_come_back_as_decimals_never_floats(monkeypatch):
-    _bind(monkeypatch, _Connection([("L1", date(2026, 11, 2), "1873.40", "USD", "m", "ACME", "out", "main")]))
+    _bind(monkeypatch, _Connection([("L1", date(2026, 11, 2), "1873.40", "USD", "m", "ACME", "out", "main", "")]))
 
     [line] = await store.bank_lines("ecorp", date(2026, 11, 30))
 
@@ -115,7 +115,7 @@ async def test_import_ledger_deletes_no_invoice_line_or_alias_and_every_statemen
 
 async def test_import_ledger_reads_the_database_to_tell_an_unchanged_line_from_a_changed_one(monkeypatch):
     posted = date(2026, 11, 2)
-    stored = [("L1", posted, "100.00", "USD", "INV-0001", "ACME CORP", "out", "main"), ("L2", posted, "55.00", "USD", "INV-0002", "ACME CORP", "out", "main")]
+    stored = [("L1", posted, "100.00", "USD", "INV-0001", "ACME CORP", "out", "main", ""), ("L2", posted, "55.00", "USD", "INV-0002", "ACME CORP", "out", "main", "")]
     conn = _Connection(by_statement={"RETURNING id": [], "FROM fin_bank_lines": stored})  # both inserts hit an existing row
     _bind(monkeypatch, conn)
     same = BankLine("L1", posted, Decimal("100.00"), "USD", "INV-0001", "ACME CORP")
@@ -129,9 +129,9 @@ async def test_import_ledger_reads_the_database_to_tell_an_unchanged_line_from_a
 
 async def test_direction_account_kind_and_dates_are_read_back_as_the_domain_types(monkeypatch):
     posted = date(2026, 11, 2)
-    _bind(monkeypatch, _Connection([("L1", posted, "42.00", "EUR", "refund", "ACME", "in", "ops-eur")]))
+    _bind(monkeypatch, _Connection([("L1", posted, "42.00", "EUR", "refund", "ACME", "in", "ops-eur", "DE89370400440532013000")]))
     [line] = await store.bank_lines("ecorp", date(2026, 11, 30))
-    assert (line.direction, line.account) == (Direction.IN, "ops-eur")
+    assert (line.direction, line.account, line.counterparty_account) == (Direction.IN, "ops-eur", "DE89370400440532013000")
 
     _bind(monkeypatch, _Connection([("C-1", "acme", "CN-0001", "42.00", "EUR", "credit_note", date(2026, 11, 1), date(2026, 12, 1))]))
     [credit] = await store.invoices("ecorp")
@@ -140,7 +140,7 @@ async def test_direction_account_kind_and_dates_are_read_back_as_the_domain_type
 
 async def test_a_line_that_arrives_again_on_another_account_is_a_conflict_not_a_duplicate_row(monkeypatch):
     posted = date(2026, 11, 2)
-    conn = _Connection(by_statement={"RETURNING id": [], "FROM fin_bank_lines": [("L1", posted, "100.00", "USD", "INV-0001", "ACME CORP", "out", "main")]})
+    conn = _Connection(by_statement={"RETURNING id": [], "FROM fin_bank_lines": [("L1", posted, "100.00", "USD", "INV-0001", "ACME CORP", "out", "main", "")]})
     _bind(monkeypatch, conn)
     elsewhere = BankLine("L1", posted, Decimal("100.00"), "USD", "INV-0001", "ACME CORP", Direction.OUT, "ops-usd")
 
@@ -170,11 +170,35 @@ async def test_a_line_the_ledger_already_has_is_no_change_so_the_same_statement_
     conn = _Connection(by_statement={"RETURNING id": []})
     _bind(monkeypatch, conn)
     posted = date(2026, 11, 2)
-    conn._by_statement["FROM fin_bank_lines WHERE tenant = %s AND id = ANY"] = [("L1", posted, "1.00", "USD", "m", "c", "out", "main")]
+    conn._by_statement["FROM fin_bank_lines WHERE tenant = %s AND id = ANY"] = [("L1", posted, "1.00", "USD", "m", "c", "out", "main", "")]
 
     result = await store.import_ledger("ecorp", {}, [], [BankLine("L1", posted, Decimal("1.00"), "USD", "m", "c")], [])
 
     assert (result.lines_added, result.lines_unchanged, result.lines_conflicting) == (0, 1, ())
+
+
+async def test_a_line_on_file_without_the_account_gets_it_from_the_same_line_read_again_and_nothing_else_changes(monkeypatch):
+    posted = date(2026, 11, 2)
+    conn = _Connection(by_statement={"RETURNING id": [], "FROM fin_bank_lines WHERE tenant = %s AND id = ANY": [("L1", posted, "1.00", "USD", "m", "c", "out", "main", "")]})
+    _bind(monkeypatch, conn)
+
+    result = await store.import_ledger("ecorp", {}, [], [BankLine("L1", posted, Decimal("1.00"), "USD", "m", "c", Direction.OUT, "main", "DE89370400440532013000")], [])
+
+    assert (result.lines_added, result.lines_unchanged, result.lines_conflicting) == (0, 1, ())
+    [(sql, params)] = [(q, p) for q, p in conn.statements if q.startswith("UPDATE fin_bank_lines")]
+    assert "SET counterparty_account = %s" in sql and "counterparty_account = ''" in sql, "only an empty account is ever filled: one on file is never replaced"
+    assert params == ["DE89370400440532013000", "ecorp", "L1"]
+
+
+async def test_a_line_on_file_with_an_account_is_not_touched_by_a_later_file_with_another_one(monkeypatch):
+    posted = date(2026, 11, 2)
+    conn = _Connection(by_statement={"RETURNING id": [], "FROM fin_bank_lines WHERE tenant = %s AND id = ANY": [("L1", posted, "1.00", "USD", "m", "c", "out", "main", "DE89370400440532013000")]})
+    _bind(monkeypatch, conn)
+
+    result = await store.import_ledger("ecorp", {}, [], [BankLine("L1", posted, Decimal("1.00"), "USD", "m", "c", Direction.OUT, "main", "NL91ABNA0417164300")], [])
+
+    assert result.lines_conflicting == ("L1",)
+    assert not [q for q, _ in conn.statements if q.startswith("UPDATE fin_bank_lines")]
 
 
 async def test_a_statement_already_on_file_with_other_balances_is_refused_not_replaced(monkeypatch):

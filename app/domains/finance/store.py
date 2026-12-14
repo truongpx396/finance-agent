@@ -24,6 +24,7 @@ from app.domains.finance.rules.reconciliation import (
     Direction,
     Invoice,
     InvoiceKind,
+    same_bank_line,
 )
 from app.domains.finance.rules.statements import Statement
 from app.platform.sql_store import get_connection
@@ -44,11 +45,15 @@ async def invoices(tenant: str) -> list[Invoice]:
         return [Invoice(id, vendor, number, Decimal(amount), currency, InvoiceKind(kind), issued, due) for id, vendor, number, amount, currency, kind, issued, due in await cur.fetchall()]
 
 
+def _bank_line(row: Sequence[Any]) -> BankLine:
+    return BankLine(row[0], row[1], Decimal(row[2]), row[3], row[4], row[5], Direction(row[6]), row[7], row[8])
+
+
 async def bank_lines(tenant: str, until: date) -> list[BankLine]:
-    sql = "SELECT id, posted, amount, currency, memo, counterparty, direction, account FROM fin_bank_lines WHERE tenant = %s AND posted <= %s ORDER BY posted, id"
+    sql = "SELECT id, posted, amount, currency, memo, counterparty, direction, account, counterparty_account FROM fin_bank_lines WHERE tenant = %s AND posted <= %s ORDER BY posted, id"
     async with get_connection() as conn:
         cur = await conn.execute(sql, [tenant, until])
-        return [BankLine(id, posted, Decimal(amount), currency, memo, counterparty, Direction(direction), account) for id, posted, amount, currency, memo, counterparty, direction, account in await cur.fetchall()]
+        return [_bank_line(row) for row in await cur.fetchall()]
 
 
 async def bank_line_span(tenant: str) -> tuple[date, date] | None:
@@ -71,13 +76,14 @@ async def _lock_ledger(conn: Any, tenant: str) -> None:
 
 
 async def _insert_lines(conn: Any, tenant: str, lines: Sequence[BankLine]) -> tuple[int, int, list[str]]:
-    """`(added, unchanged, conflicting ids)`. A posted line is kept as it is (`DO NOTHING`): one that arrives again with different content is reported, never overwritten."""
+    """`(added, unchanged, conflicting ids)`. A posted line is kept as it is (`DO NOTHING`): one that arrives again with different content is reported, never overwritten. The one thing a later
+    file may add is the counterparty's account, on a line that has none (`same_bank_line`): an import from before the column, read again, is filled in rather than reported."""
     added, already_there = 0, []
     for ln in lines:
         cur = await conn.execute(
-            "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty, direction, account) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty, direction, account, counterparty_account) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (tenant, id) DO NOTHING RETURNING id",
-            [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty, ln.direction.value, ln.account],
+            [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty, ln.direction.value, ln.account, ln.counterparty_account],
         )
         if await cur.fetchone() is None:
             already_there.append(ln)
@@ -86,11 +92,14 @@ async def _insert_lines(conn: Any, tenant: str, lines: Sequence[BankLine]) -> tu
     conflicting: list[str] = []
     if already_there:
         cur = await conn.execute(
-            "SELECT id, posted, amount, currency, memo, counterparty, direction, account FROM fin_bank_lines WHERE tenant = %s AND id = ANY(%s)",
+            "SELECT id, posted, amount, currency, memo, counterparty, direction, account, counterparty_account FROM fin_bank_lines WHERE tenant = %s AND id = ANY(%s)",
             [tenant, [ln.id for ln in already_there]],
         )
-        kept = {row[0]: BankLine(row[0], row[1], Decimal(row[2]), row[3], row[4], row[5], Direction(row[6]), row[7]) for row in await cur.fetchall()}
-        conflicting = [ln.id for ln in already_there if kept.get(ln.id) != ln]
+        kept = {row[0]: _bank_line(row) for row in await cur.fetchall()}
+        conflicting = [ln.id for ln in already_there if (old := kept.get(ln.id)) is None or not same_bank_line(old, ln)]
+        for ln in already_there:
+            if ln.counterparty_account and (old := kept.get(ln.id)) is not None and not old.counterparty_account and ln.id not in conflicting:
+                await conn.execute("UPDATE fin_bank_lines SET counterparty_account = %s WHERE tenant = %s AND id = %s AND counterparty_account = ''", [ln.counterparty_account, tenant, ln.id])
     return added, len(already_there) - len(conflicting), conflicting
 
 
@@ -203,8 +212,8 @@ async def replace_ledger(
             )
         for ln in lines:
             await conn.execute(
-                "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty, direction, account) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty, ln.direction.value, ln.account],
+                "INSERT INTO fin_bank_lines (tenant, id, posted, amount, currency, memo, counterparty, direction, account, counterparty_account) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                [tenant, ln.id, ln.posted, ln.amount, ln.currency, ln.memo, ln.counterparty, ln.direction.value, ln.account, ln.counterparty_account],
             )
         for row_id, source, reason in rejected:
             await conn.execute("INSERT INTO fin_rejected_rows (tenant, id, source, reason) VALUES (%s, %s, %s, %s)", [tenant, row_id, source, reason])
