@@ -7,23 +7,27 @@ The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [F
 
 | About | Show | Event below |
 |---|---|---|
-| 1 min | The books load from a dropped file: one bill is in twice, its number written two ways | 1 |
+| 1 min | The books load from a dropped file shaped like a real export: rows that are not bills, a bill with no number, one bill in twice with its number written two ways. The team is told what was left out | 1 |
 | 1 min | A vendor's phone changes. The team is told, critical | 1b |
 | 2 min | A bank-change email arrives. A run starts on its own, the three invoices are held, the callback numbers are the ones on file before | 2 |
 | 2 min | *Prepare the payment run for everything due by 15 December.* The held invoices are left out, each with its reason | 3 |
 | 2 min | *I phoned PayStream...* then *Release the hold on B-5001*: refused, and why. *Show me the evidence record.* | 4, 4b |
-| 2 min | The bank statement lands with a payment nobody asked for, and one to the wrong account | 5, 5b |
+| 2 min | The bank statement lands with a payment nobody asked for, and one to the wrong account. Ask which bill was entered twice | 5, 5b |
 
 ## The data's real problems, and what the agent does
 
 | In the data | What the agent does | Event |
 |---|---|---|
-| One bill entered twice, its number written two ways (`INV-5001`, `5001`) | Reads them as one invoice, holds both with the vendor's others | 1, 3 |
-| Two sources disagree on whom to call: the email's number, the books' number, and a phone changed just before | Alerts as critical, never offers the new number, and a hold lifts only after a call to the number on file before | 1b, 2, 4 |
+| **An export with rows that are not bills**: a title above the header, a voided bill and a total line among the bills, dates as `20.11.2026`, amounts as `1.240,00` | Finds the header, reads the German format it was told, leaves out the voided bill and the total line, and says each row and why. The books hold only the six real bills | 1 |
+| **A missing value**: one bill (`B-4410`) has no number | Kept, not guessed, and told by count: *a bank's memo cannot name it, only its amount can place it*. It is due after the run, so the run does not touch it | 1, 3 |
+| **An inconsistent format**: one bill entered twice, its number written two ways (`INV-5001`, `5001`) | Compared by their digits they are one bill. The run holds both with the vendor's others (3), and once a statement is in, *Did we enter any bill twice?* names the pair (5). Before a statement there is no period to report on, and the tool says so | 1, 3, 5 |
+| **Conflicting sources**: the email says pay a new account and call this number; the books hold another account and the phone on file, and the phone was changed just before | Alerts as critical, never offers the new number, and a hold lifts only after a call to the number on file before | 1b, 2, 4 |
+| **Names that differ between sources**: the books say `PayStream`, the bank prints `PAYSTREAM` | The payment nobody asked for is still found as PayStream's, outside every run | 5 |
 | A lookalike sender that failed authentication | Held back before any model reads it | 2 |
-| A payment made by hand around the run | Found as outside every run; a critical notice by count | 5 |
 | The right name and amount, the wrong account | Found as redirected, which a name match cannot see | 5b |
 | A statement that does not add up | Refused whole with how far off it is. Tested, not in the live script | `pytest`, `make finance-statement ARGS="--check"` |
+
+The reader will not guess: one vendor spelled two ways inside a bill file is refused whole for a person to fix (it cannot tell a typo from a second vendor), and a bill spread over line items is refused and not added up.
 
 ## What has been checked, and what has not
 
@@ -41,7 +45,7 @@ If the live stack fails, the first row is the fallback: it runs the same story i
 ```bash
 make up-app && make front-door-up && make mail-demo-setup     # the stack, the front door, the demo's people and Mailpit (it prints MAIL_WATCH_* for .env)
 # in .env: MAIL_WATCH_TENANT=maildemo, ENABLED_DOMAINS=finance, SYSTEM_RUN_DOMAINS=finance (with SYSTEM_RUN_ROLES),
-#          FINANCE_PAYER_NAME="Orbitly", FINANCE_PAYER_ACCOUNTS=EUR=DE02120300000000202051, FINANCE_DROP_CURRENCY=EUR
+#          FINANCE_PAYER_NAME="Orbitly", FINANCE_PAYER_ACCOUNTS=EUR=DE02120300000000202051, FINANCE_DROP_CURRENCY=EUR, FINANCE_DROP_FORMAT=de
 make ingest                                                  # the firm's own documents, four finance pages among them
 make finance-demo-files && make finance-demo-accounts        # the demo client's vendors and bills; the accounts each vendor was last paid on
 make finance-jobs-up                                         # the container: drop folder, mail watcher, daily check
@@ -52,8 +56,11 @@ Open the web page (one domain: *Finance / Payment control*) and the RustFS conso
 ## The five events
 
 **1. A file is dropped.** Put `vendors.csv` then `bills.csv` under `finance-drop/inbox/vendors/` and `.../bills/` in the console.
-Within ten seconds the team channel says: *Vendor list vendors.csv: 3 vendor(s), 6 phone or email added.* and *Bill file bills.csv: 5 invoice(s) and 0 credit note(s) read, 5 new.* Each file moves to `done/`
-with a note beside it. One bill, `5001`, is PayStream's `INV-5001` entered a second time.
+Within ten seconds the team channel says: *Vendor list vendors.csv: 3 vendor(s), 6 phone or email added.* and
+*Bill file bills.csv: 6 invoice(s) and 0 credit note(s) read, 6 new, 0 already on file, 0 changed; 2 row(s) left out because they are not live bills (a void bill, a payment, a total line); 1 bill(s) have no number, so a bank's memo cannot name them and only their amount can place them.*
+Each file moves to `done/` with a note beside it, and the note lists each left-out row and why (`left out row 11: status 'Voided': not a live bill`, `left out row 12: a total line`).
+
+`bills.csv` is shaped like a real export, not a clean table: a title above the header, `20.11.2026`, `1.240,00`, a voided bill and a total line among the bills. Three problems in it: the voided bill and the total are not bills; `B-4410` has no number; and one bill, `5001`, is PayStream's `INV-5001` entered a second time.
 
 **1b. A phone is swapped (the first step of the fraud).** Drop `vendors-moved.csv` under `.../inbox/vendors/`: the same list with PayStream's phone replaced. The team channel says *1 vendor(s) now have a different phone or email than before* and marks it critical; the note beside the file names PayStream. The bank-change email that follows is held as before, and its hold now ends with *ALERT: CONTACT CHANGED BEFORE THIS BANK CHANGE*, the team is told again, and the new number is never offered to call.
 
@@ -105,10 +112,17 @@ The statement must add up to its balances or the whole file is refused. It does,
 
 ```text
 Money out between 2026-12-15 and 2026-12-15: 3 line(s). Traced to a payment run: 2 (2 by the run's reference, 0 by amount and payee). Paid outside any run: 1. Paid to another account than the run asked for: 0. Paid an amount the run did not ask for: 0. ...
-- OUTSIDE 20261215-0003 | 2026-12-15 | 1,240.00 EUR | to PayStream | memo 'URGENT': no run asked for it
+- OUTSIDE 20261215-0003 | 2026-12-15 | 1,240.00 EUR | to PAYSTREAM | memo 'URGENT': no run asked for it
 ```
 
-The hold stopped the run, and the control still saw the payment someone made around it.
+The hold stopped the run, and the control still saw the payment someone made around it, under the capitals a bank prints.
+
+Then ask: *Did we enter any bill twice?* (`find_duplicate_payments`, a read). It names the data problem from step 1, written two ways:
+
+```text
+Invoices entered twice in the ERP (whole ledger, not only the period): 1.
+- INV-5001 (B-5001), 5001 (B-5003): PayStream, 1,240.00 EUR
+```
 
 **5b. The same payment, sent to the wrong account.** The name and the amount are the run's; only the account differs, which is what a name match cannot see. The made-up bank prints each payee's account, and `--redirect` sends one payment elsewhere:
 
@@ -122,6 +136,27 @@ Paid to another account than the run asked for: 1. ...
 ```
 
 The same `critical` notice goes out, by count, and the accounts are in the note beside the file.
+
+## When they ask about messy data
+
+The demo's `bills.csv` already carries the problems above, in German format. The same reader takes a US-format QuickBooks-style file, `scenarios/ledger/bills-us.csv` (a title above the header, US dates, `1,250.00`, `(250.00)`, a bill with no number, the same bill twice, a voided bill, a payment and a total among the bills). `--check` stores nothing:
+
+```bash
+make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-us.csv --currency USD --format us"
+```
+
+```text
+bills-us.csv: 4 invoice(s), 1 credit note(s), 2 vendor(s), 1 row(s) not read, 3 left out
+  invoices add up to 15880.50 USD (credit notes not taken off): compare with the ERP's own report
+  could not read row 12: amount '-75.00' is negative on a bill: a credit is one only when its type says credit note (a sign never decides)
+  left out row 9: status 'Voided': not a live bill
+  left out row 10: type 'Bill Payment' is not a bill or a credit
+  left out row 13: a total line
+  note: no currency column: every amount is read as USD
+  note: 1 bill(s) have no number: a bank's memo cannot name them, only their amount can place them
+```
+
+This is code, not the model: the reader decides and says why, and what it cannot read goes to a person. No QuickBooks or Xero export has been read; the shapes come from files other people published (pattern 192).
 
 ## Observe it
 

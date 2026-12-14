@@ -2,10 +2,10 @@
 
 A demo of a payment control needs a bank that pays what a run asked for and, once, something it did not. This makes both, from one place, so every number on the screen comes from the same data:
 
-- `files OUT_DIR` writes the vendor list and the bill export for the demo client (three vendors, PayStream among them: the vendor the mail demo's "we are changing our bank account" email is from).
+- `files OUT_DIR` writes the vendor list and the bill export for the demo client (three vendors, PayStream among them: the vendor the mail demo's "we are changing our bank account" email is from; the bill export is shaped like a real one, read with FINANCE_DROP_FORMAT=de).
 - `accounts --tenant T` records the accounts those vendors were last paid on (what a firm's payment history gives; an operator's act, never the agent's).
 - `bank RUN.xml --out statement.sta` reads the bank file a payment run wrote and writes the MT940 statement a bank would send for it: one money-out line per payment, carrying the run's reference in the
-  remittance text and the payee's account as a real bank does, plus any `--outside "Vendor=amount=memo"` payment nobody asked for, and, with `--redirect "Vendor=IBAN"`, a run payment that the bank
+  remittance text and the payee's account as a real bank does, with each payee in the capitals a bank prints, plus any `--outside "Vendor=amount=memo"` payment nobody asked for, and, with `--redirect "Vendor=IBAN"`, a run payment that the bank
   sent to another account than the run asked for (the thing a name match cannot see). It foots by construction and the importer checks that it does.
 - `drop DIR` puts the files in the drop folder's inbox (the object store), where the finance jobs container picks them up; the MinIO console does the same by hand.
 
@@ -33,14 +33,18 @@ VENDORS = (
     ("Marlowe Print", "Marlowe Print GmbH", "+49 30 5557 0101", "ar@marlowe-print.example", "GB82WEST12345698765432"),
     ("Hollis Freight", "Hollis Freight SA", "+33 1 5555 0102", "billing@hollis-freight.example", "FR1420041010050500013M02606"),
 )
-# id, vendor, number, amount, issued, due. B-5003 is PayStream's first bill entered a second time, as the ERP lets happen.
+# id, vendor, number, amount, issued, due. B-5003 is PayStream's first bill entered a second time, as the ERP lets happen, with the number written another way.
+# B-4410 has no number (a bill keyed in before the invoice came), and is due after the run the demo asks for.
 BILLS = (
     ("B-5001", "PayStream", "INV-5001", "1240.00", "2026-11-20", "2026-12-12"),
     ("B-5002", "PayStream", "INV-5002", "860.50", "2026-11-25", "2026-12-15"),
     ("B-5003", "PayStream", "5001", "1240.00", "2026-11-21", "2026-12-12"),
     ("B-7710", "Marlowe Print", "INV-7710", "420.00", "2026-11-27", "2026-12-14"),
     ("B-3302", "Hollis Freight", "INV-3302", "2300.00", "2026-11-22", "2026-12-10"),
+    ("B-4410", "Hollis Freight", "", "615.00", "2026-11-28", "2026-12-31"),
 )
+# What a real export adds around the bills: a title above the header, a voided bill and a total line among the rows.
+VOIDED = ("B-4999", "Marlowe Print", "INV-4999", "310.00", "2026-11-26", "", "Voided")
 LAST_PAID = date(2026, 10, 15)
 
 
@@ -53,8 +57,33 @@ def vendors_csv(*, moved: bool = False) -> str:
     return "\n".join(rows) + "\n"
 
 
+def _de(amount: str) -> str:
+    """`1240.00` as a German export writes it: `1.240,00`."""
+    whole, _, cents = amount.partition(".")
+    return f"{int(whole):,}".replace(",", ".") + "," + cents
+
+
+def _de_date(day: str) -> str:
+    return f"{day[8:]}.{day[5:7]}.{day[:4]}" if day else ""
+
+
 def bills_csv() -> str:
-    rows = ["id,vendor,number,amount,issued,due", *(",".join(f'"{c}"' for c in bill) for bill in BILLS)]
+    """The ERP's bill export as a QuickBooks-style report writes it for a German client: a title above the header, `dd.mm.yyyy` dates, `1.240,00` amounts, a voided bill and a total line among the bills.
+    Read with `FINANCE_DROP_FORMAT=de`. The problems are real ones (pattern 192): the same bill twice with its number and its vendor written differently, a bill with no number, rows that are not bills."""
+    def row(bill: tuple[str, ...], status: str = "Open") -> str:
+        id_, vendor, number, amount, issued, due, *_ = (*bill, "")
+        return ",".join(f'"{c}"' for c in (id_, _de_date(issued), "Bill", number, vendor, _de_date(due), _de(amount), status))
+
+    live = sum(Decimal(b[3]) for b in BILLS)
+    rows = [
+        "Bills and credits by vendor,,,,,,,",
+        '"As of 1 December 2026",,,,,,,',
+        ",,,,,,,",
+        "Transaction ID,Date,Type,Num,Vendor,Due Date,Amount,Status",
+        *(row(bill) for bill in BILLS),
+        row(VOIDED[:6], VOIDED[6]),
+        f'Total,,,,,,"{_de(f"{live:.2f}")}",',
+    ]
     return "\n".join(rows) + "\n"
 
 
@@ -84,7 +113,7 @@ def bank_statement(payments: Sequence[Payment | tuple[str, Decimal, str]], *, da
         total += amount
         purpose = _mt940_field(f"SVWZ+{remittance}")
         other = f"?30COBADEFF?31{rest[0]}" if rest and rest[0] else ""
-        sub = ["?00ONLINE-UEBERWEISUNG", "?20EREF+NOTPROVIDED", *(f"?{21 + i}{part}" for i, part in enumerate(purpose[:8])), other, f"?32{payee[:27]}"]
+        sub = ["?00ONLINE-UEBERWEISUNG", "?20EREF+NOTPROVIDED", *(f"?{21 + i}{part}" for i, part in enumerate(purpose[:8])), other, f"?32{payee[:27].upper()}"]
         lines += [f":61:{day:%y%m%d}{day:%m%d}D{_comma(amount)}NTRFNONREF", f":86:{100 + n}" + "".join(sub)]
     lines += [f":62F:C{day:%y%m%d}{CURRENCY}{_comma(opening - total)}", "-"]
     return "\n".join(lines) + "\n"

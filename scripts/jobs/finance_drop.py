@@ -124,11 +124,16 @@ async def _bills(tenant: str, name: str, raw: bytes) -> Outcome:
     recheck = f"; {len(result.actions_to_recheck)} open hold(s) are on an invoice that changed and need a look" if result.actions_to_recheck else ""
     unread = f"; {len(check.file.unread)} row(s) could not be read and are counted as excluded" if check.file.unread else ""
     bills = sum(1 for i in check.file.invoices if i.kind is InvoiceKind.INVOICE)
+    # What a real export holds besides bills, and a bill with no number, are said in the notice by count (never a vendor or an amount) and row by row beside the file.
+    left = f"; {len(check.file.left_out)} row(s) left out because they are not live bills (a void bill, a payment, a total line)" if check.file.left_out else ""
+    unnumbered = sum(1 for i in check.file.invoices if not i.number)
+    blank = f"; {unnumbered} bill(s) have no number, so a bank's memo cannot name them and only their amount can place them" if unnumbered else ""
     text = (
         f"Bill file {name}: {bills} invoice(s) and {len(check.file.invoices) - bills} credit note(s) read, {result.invoices_added} new, "
-        f"{result.invoices_unchanged} already on file, {len(result.invoices_changed)} changed{unread}{recheck}."
+        f"{result.invoices_unchanged} already on file, {len(result.invoices_changed)} changed{unread}{left}{blank}{recheck}."
     )
-    return Outcome(detail=text, notice=text)
+    rows = [*(f"could not read row {row}: {why}" for row, why in check.file.unread), *(f"left out row {row}: {why}" for row, why in check.file.left_out), *check.file.notes]
+    return Outcome(detail="\n".join([text, *rows]), notice=text)
 
 
 async def _vendors(tenant: str, name: str, raw: bytes) -> Outcome:

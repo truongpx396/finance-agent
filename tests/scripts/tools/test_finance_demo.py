@@ -19,12 +19,15 @@ from app.domains.finance.statement_import import check_statement_file
 from scripts.tools import finance_demo as demo
 
 
-def test_the_vendor_list_gives_every_vendor_a_phone_and_an_email_and_the_bills_read_with_nothing_left_out():
+def test_the_vendor_list_gives_every_vendor_a_phone_and_an_email_and_the_bill_export_reads_as_a_real_one_does():
     contacts = read_vendor_contacts("vendors.csv", demo.vendors_csv().encode())
-    bills = read_invoice_file("bills.csv", demo.bills_csv().encode(), InvoiceOptions(fmt=CSV_PRESETS["iso"], currency="EUR"))
+    bills = read_invoice_file("bills.csv", demo.bills_csv().encode(), InvoiceOptions(fmt=CSV_PRESETS["de"], currency="EUR"))
 
     assert set(contacts) == {v[0] for v in demo.VENDORS} and all({k for k, _ in pairs} == {"phone", "email"} for pairs in contacts.values())
-    assert len(bills.invoices) == 5 and bills.unread == () and bills.left_out == () and {i.vendor for i in bills.invoices} <= set(contacts)
+    assert len(bills.invoices) == 6 and bills.unread == () and {i.vendor for i in bills.invoices} <= set(contacts)
+    assert [why for _, why in bills.left_out] == ["status 'Voided': not a live bill", "a total line"], "an export has rows that are not bills: they are left out and said"
+    assert [i.id for i in bills.invoices if not i.number] == ["B-4410"] and any("have no number" in n for n in bills.notes)
+    assert {(i.number, i.amount) for i in bills.invoices if i.id in ("B-5001", "B-5003")} == {("INV-5001", Decimal("1240.00")), ("5001", Decimal("1240.00"))}, "one bill twice, its number written two ways"
 
 
 def test_every_account_and_the_paying_account_are_ibans_with_correct_check_digits():
@@ -38,7 +41,7 @@ def test_a_statement_for_a_run_foots_and_reads_back_as_the_same_payments_with_th
     checked = check_statement_file("s.sta", demo.bank_statement(payments, day=date(2026, 12, 15)).encode())
 
     assert checked.ok and checked.statements[0].statement.closing == Decimal("22280.00")
-    assert [(ln.counterparty, ln.amount, ln.memo) for ln in checked.statements[0].lines] == [(p, a, m) for p, a, m, _ in payments], "a reference cut across two subfields is put back whole"
+    assert [(ln.counterparty, ln.amount, ln.memo) for ln in checked.statements[0].lines] == [(p.upper(), a, m) for p, a, m, _ in payments], "a reference cut across two subfields is put back whole, and the payee is in the capitals a bank prints"
     assert [ln.counterparty_account for ln in checked.statements[0].lines] == ["GB82WEST12345698765432", ""], "the bank prints the payee's account where it has one"
 
 

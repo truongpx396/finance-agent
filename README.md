@@ -41,6 +41,15 @@ make finance-demo-files && make finance-demo-accounts && make finance-jobs-up
 
 Ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Give me today's worklist.*
 
+**The demo's data has the problems real files have, and each is dealt with** (the full table is in [docs/DEMO.md](docs/DEMO.md)):
+
+- **Rows that are not bills, and a bill with no number.** The bill export is shaped like a real one (a title above the header, `1.240,00`, a voided bill and a total line among the bills). The reader leaves out what is not a bill and says each row, keeps the bill with no number rather than guessing one, and the team is told the counts.
+- **One bill twice, its number written two ways** (`INV-5001`, `5001`). Compared by their digits they are one bill, and asked whether any bill was entered twice, the agent names the pair.
+- **Sources that disagree.** The email's new account and number against the books' account and phone history: the number to call is the one on file before the email, and a phone changed just before is a critical alert.
+- **Names that differ.** The bank prints `PAYSTREAM`, the books say `PayStream`; the payment nobody asked for is still found.
+
+What the code cannot place is left for a person, with the reason.
+
 ## 🎯 Why it is different
 
 - **One check across the vendor's email, the books and the bank.** A "we changed our bank account" email holds that vendor's unpaid invoices until a callback to a number the firm already had is recorded; the payment run is screened against the books; the bank statement shows what was really paid, and to which account. Payment apps see only the payments made through them, and the ERP's AI sees only one company's books.
