@@ -41,7 +41,7 @@ The loss is measured, so a buyer can price it. The control is checkable (a call 
 
 ## Assumptions and limits
 
-- **No real data yet.** The data is invented; the readers ran on other people's public sample files.
+- **No real data yet.** The data is invented but has the problems real files have: a bill with no number, one bill twice with its number written two ways, rows that are not bills, the email against the books on whom to call, the bank's capitals against the books' name. Code handles each and says why; what it cannot place goes to a person. The readers also ran on other people's public sample files.
 - **Files, not live feeds.** The hold stops what the firm prepares, not a client who pays straight from BILL, QuickBooks Bill Pay or a bank portal.
 - **The paid-to account is checked only where the bank prints it** (MT940, camt.053; many CSVs do not, and the tool counts those).
 - **No bank has accepted the file** (SEPA `pain.001`; NACHA for US dollars, checked against the format's own arithmetic).
