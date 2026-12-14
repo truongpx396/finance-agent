@@ -44,8 +44,12 @@ BILLS = (
 LAST_PAID = date(2026, 10, 15)
 
 
-def vendors_csv() -> str:
-    rows = ["Vendor,Company,Phone,Email", *(f'"{v}","{company}","{phone}","{email}"' for v, company, phone, email, _ in VENDORS)]
+# The vendor list again, with PayStream's phone replaced: dropped before the forged email, it is the first step of the fraud (docs/DEMO.md, "1b"; pattern 196).
+MOVED_PHONES = {"PayStream": "+44 20 7946 0999"}
+
+
+def vendors_csv(*, moved: bool = False) -> str:
+    rows = ["Vendor,Company,Phone,Email", *(f'"{v}","{company}","{MOVED_PHONES.get(v, phone) if moved else phone}","{email}"' for v, company, phone, email, _ in VENDORS)]
     return "\n".join(rows) + "\n"
 
 
@@ -125,7 +129,7 @@ def redirect(payments: Sequence[Payment], entries: Sequence[str]) -> list[Paymen
 def _write_files(out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for name, text in (("vendors.csv", vendors_csv()), ("bills.csv", bills_csv())):
+    for name, text in (("vendors.csv", vendors_csv()), ("bills.csv", bills_csv()), ("vendors-moved.csv", vendors_csv(moved=True))):
         path = out_dir / name
         path.write_text(text, encoding="utf-8")
         written.append(path)

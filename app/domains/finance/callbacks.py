@@ -4,7 +4,7 @@ What decides is `rules/callback.py` (pure). This is where it meets the stores: t
 team mailbox. The model supplies an email reference, a number and what the vendor said; that a hold exists, whose it is, which numbers were on file before the email and whether the call counts are read
 from the stores and decided here, never taken from the model.
 """
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -20,23 +20,27 @@ from app.domains.finance.ports import (
 )
 from app.domains.finance.rules.callback import (
     Callback,
+    ChangeSequence,
     Contact,
     callback_numbers,
     callback_refusal,
+    change_sequence,
     normalize_phone,
-    recent_changes,
     release_refusal,
 )
 from app.domains.finance.rules.ledger_files import read_vendor_contacts
 from app.ports.outbound import mail
 
 NOTE_MAX = 300
-CHANGE_WINDOW = timedelta(days=30)  # a phone or an email that appeared within this long before the email is shown as a recent change
 _BANK_CHANGE = "bank_details_changed"
 
 
 def min_age() -> timedelta:
     return timedelta(days=settings.finance_callback_min_age_days)
+
+
+def change_window() -> timedelta:
+    return timedelta(days=settings.finance_contact_change_window_days)
 
 
 async def import_vendor_contacts(tenant: str, name: str, raw: bytes, now: datetime | None = None) -> ContactImport:
@@ -81,7 +85,7 @@ async def record_callback(tenant: str, principal: str, mail_id: str, phone: str,
     vendor = await _vendor_of(tenant, holds[0].invoice_id)
     if vendor is None:
         return CallbackOutcome("refused", why=f"The invoice {holds[0].invoice_id} is no longer in the ledger, so the vendor of this hold is not known.")
-    refusal = callback_refusal(phone, await callback_store.get().contacts(tenant, vendor), await _email_received(tenant, ref), min_age())
+    refusal = callback_refusal(phone, await callback_store.get().contacts(tenant, vendor), await _email_received(tenant, ref), min_age(), change_window())
     if refusal is not None:
         return CallbackOutcome("refused", why=refusal)
     text = " ".join(note.split())
@@ -116,6 +120,7 @@ async def release_gate(tenant: str, principal: str, holds: Sequence[PendingActio
             contacts=await store.contacts(tenant, vendor),
             email_received=await _email_received(tenant, mail_id),
             min_age=min_age(),
+            window=change_window(),
             releaser=principal,
         )
         if refusal is not None:
@@ -127,6 +132,54 @@ def _mail_of(hold: PendingAction) -> str | None:
     """The email a bank-details hold was proposed on (`mail:<id>` in its evidence), or None."""
     evidence = hold.evidence or ""
     return evidence.removeprefix("mail:") or None if evidence.startswith("mail:") else None
+
+
+def _replaced(contacts: Iterable[Contact]) -> str:
+    return ", ".join(f"{c.kind} {c.value} (added {c.first_seen.date()})" for c in contacts)
+
+
+def describe_sequence(sequence: ChangeSequence) -> str:
+    """For the person who has the hold in front of them: which contacts moved and what to do about it. Read from the vendor's own list; the numbers are the vendor's, never the email's."""
+    parts = []
+    if sequence.before:
+        parts.append(
+            f"CONTACT CHANGED BEFORE THIS BANK CHANGE: {_replaced(sequence.before)} replaced an earlier one in the {change_window().days} days before the email. "
+            "Do not call it: call the number the vendor had before"
+        )
+    if sequence.after:
+        parts.append(f"CONTACT CHANGED AFTER THE EMAIL ARRIVED: {_replaced(sequence.after)} replaced an earlier one. Do not call it: call the number the vendor had before the email")
+    return "; ".join(parts)
+
+
+def sequence_notice(sequence: ChangeSequence) -> str:
+    """For the team channel: counts only, never a vendor's name or a number (as every finance notice is). The person who opens the hold sees which."""
+    order = []
+    if sequence.before:
+        order.append(f"{len(sequence.before)} replaced shortly before the email")
+    if sequence.after:
+        order.append(f"{len(sequence.after)} replaced after it")
+    return (
+        f"A vendor's phone or email changed around a request to change its bank account ({', '.join(order)}). The invoice is held; the callback must go to the number the vendor had before. "
+        "list_pending_actions shows which."
+    )
+
+
+async def bank_change_sequence(tenant: str, invoice_id: str, mail_id: str) -> ChangeSequence:
+    """Whether the vendor's contacts moved around the email behind a bank-details hold, read from the contacts and the mailbox and never the model's."""
+    vendor = await _vendor_of(tenant, invoice_id)
+    if vendor is None:
+        return ChangeSequence()
+    return change_sequence(await callback_store.get().contacts(tenant, vendor), await _email_received(tenant, mail_id), change_window())
+
+
+async def vendors_held_for_bank_change(tenant: str, vendors: Iterable[str]) -> tuple[str, ...]:
+    """Of these vendors, the ones with an open hold for changed bank details: a vendor whose phone or email moves while such a hold is open is the second order of the sequence."""
+    wanted = set(vendors)
+    if not wanted:
+        return ()
+    by_invoice = {i.id: i.vendor for i in await ledger_store.get().invoices(tenant)}
+    holds = await action_store.get().open_actions(tenant, "hold_payment")
+    return tuple(sorted({v for h in holds if h.reason == _BANK_CHANGE and (v := by_invoice.get(h.invoice_id)) in wanted and v is not None}))
 
 
 def _describe(contact: Contact) -> str:
@@ -147,13 +200,13 @@ async def hold_notes(tenant: str, holds: Sequence[PendingAction]) -> dict[int, s
         store = callback_store.get()
         contacts, received = await store.contacts(tenant, vendor), await _email_received(tenant, mail_id)
         calls = await store.callbacks(tenant, mail_id)
-        numbers = callback_numbers(contacts, received, min_age())
+        numbers = callback_numbers(contacts, received, min_age(), change_window())
         parts = [
             "callback numbers (on file before the email): " + (", ".join(_describe(c) for c in numbers) if numbers else "none, so this cannot be confirmed by phone yet"),
         ]
-        changes = recent_changes(contacts, received, CHANGE_WINDOW)
-        if changes:
-            parts.append("changed in the 30 days before the email: " + ", ".join(f"{c.kind} {c.value} (added {c.first_seen.date()})" for c in changes))
+        sequence = change_sequence(contacts, received, change_window())
+        if sequence.found:
+            parts.insert(0, describe_sequence(sequence))
         if calls:
             last = calls[-1]
             parts.append(f"latest callback: {'confirmed' if last.confirmed else 'NOT confirmed'} by {last.called_by} on {last.called_at.date()} to {last.phone}")

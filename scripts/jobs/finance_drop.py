@@ -141,7 +141,11 @@ async def _vendors(tenant: str, name: str, raw: bytes) -> Outcome:
     if changed:
         # A vendor's phone or email changing, and then its bank account, is the usual shape of a fraud (pattern 196): the team is told how many, and the note beside the file says which.
         text += f"; {len(changed)} vendor(s) now have a different phone or email than before, which a person should confirm with the vendor on the number they already had"
-    return Outcome(detail="\n".join([text + ".", *(f"changed: {vendor} ({kind})" for vendor, kind in changed)]), notice=text + ".", severity="critical" if changed else "info")
+    if result.held:
+        # The other order: the request to change the bank account came first and its hold is still open, so a phone that moved now is the callback being swapped.
+        text += f"; {len(result.held)} of them have a hold for changed bank details still open, so the new number must not be the one called"
+    held = [f"held for changed bank details, contact moved after the request: {vendor}" for vendor in result.held]
+    return Outcome(detail="\n".join([text + ".", *(f"changed: {vendor} ({kind})" for vendor, kind in changed), *held]), notice=text + ".", severity="critical" if changed else "info")
 
 
 async def _batch(tenant: str, name: str, raw: bytes) -> Outcome:

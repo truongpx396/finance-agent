@@ -174,6 +174,7 @@ async def import_ledger(
 class VendorFileResult:
     vendors: int
     contacts: ContactImport
+    held: tuple[str, ...] = ()  # vendors whose phone or email just moved and that have a hold for changed bank details still open: the sequence's second order (pattern 196)
 
 
 async def import_vendor_file(tenant: str, name: str, raw: bytes) -> VendorFileResult:
@@ -181,7 +182,8 @@ async def import_vendor_file(tenant: str, name: str, raw: bytes) -> VendorFileRe
     (`callbacks.import_vendor_contacts`). Raises `LedgerFileError`, a `ValueError`, for a file with no vendor column."""
     vendors = read_vendor_file(name, raw)
     await import_ledger(tenant, vendors, [], [], [])
-    return VendorFileResult(len(vendors), await callbacks.import_vendor_contacts(tenant, name, raw))
+    contacts = await callbacks.import_vendor_contacts(tenant, name, raw)
+    return VendorFileResult(len(vendors), contacts, await callbacks.vendors_held_for_bank_change(tenant, (vendor for vendor, _ in contacts.changed)))
 
 
 async def import_statement(
@@ -296,6 +298,8 @@ class ActionOutcome:
     action_id: int | None = None
     invoice: Invoice | None = None
     amount: Decimal | None = None  # what the action covers, from the ledger, never from the model
+    sequence: str = ""  # a bank-details hold whose vendor's phone or email moved around the email: what the person needs to do (pattern 196); empty otherwise
+    sequence_notice: str = ""  # the same, as the team channel is told: counts only
 
 
 def idempotency_key(kind: str, invoice_id: str) -> str:
@@ -383,7 +387,13 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
     capped = await _over_hold_cap(tenant, principal, invoice_id)
     if capped is not None:
         return _refused(capped)
-    return await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, reason, owed, tool_call_id, evidence)
+    recorded = await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, reason, owed, tool_call_id, evidence)
+    if recorded.status != "recorded" or mail_id is None or evidence is None:
+        return recorded  # a replay was told the first time
+    sequence = await callbacks.bank_change_sequence(tenant, invoice_id, mail_id.strip())
+    if not sequence.found:
+        return recorded
+    return replace(recorded, sequence=callbacks.describe_sequence(sequence), sequence_notice=callbacks.sequence_notice(sequence))
 
 
 RELEASE_REASON_MAX = 300

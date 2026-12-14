@@ -67,6 +67,14 @@ def test_the_files_command_writes_what_the_functions_return(tmp_path):
     demo.main(["files", str(tmp_path)])
 
     assert (tmp_path / "vendors.csv").read_text(encoding="utf-8") == demo.vendors_csv() and (tmp_path / "bills.csv").read_text(encoding="utf-8") == demo.bills_csv()
+    assert (tmp_path / "vendors-moved.csv").read_text(encoding="utf-8") == demo.vendors_csv(moved=True)
+
+
+def test_the_moved_vendor_list_differs_from_the_first_in_one_phone_and_nothing_else():
+    first, moved = demo.vendors_csv().splitlines(), demo.vendors_csv(moved=True).splitlines()
+
+    assert [(a, b) for a, b in zip(first, moved, strict=True) if a != b] == [(next(a for a in first if a.startswith('"PayStream"')), next(b for b in moved if b.startswith('"PayStream"')))]
+    assert "+44 20 7946 0999" in "".join(moved) and "+44 20 7946 0999" not in "".join(first)
 
 
 def test_drop_puts_vendors_bills_and_statements_in_their_folders_and_never_a_runs_own_file_back_as_a_batch(tmp_path, monkeypatch):

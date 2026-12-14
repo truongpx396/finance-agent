@@ -11,16 +11,20 @@ from app.core.config import settings
 from app.core.tool_runtime import NO_CTX_REFUSAL
 from app.domains.finance import usecases
 from app.domains.finance.action_tools import (
+    TEAM_CHANNEL,
+    _hold_payment_impl,
     _list_pending_impl,
     _record_callback_impl,
     record_callback,
 )
+from app.ports.outbound.notify import team_channel
 from tests.domains.finance.conftest import (
     CONFIG,
     EMAIL_AT,
     FIRST_LOAD,
     confirm_by_phone,
 )
+from tests.fakes.team_channel import RecordingTeamChannel
 
 CTX = {"tenant": "ecorp", "principal": "maya", "claims": {}}
 
@@ -111,12 +115,17 @@ async def test_a_number_added_after_the_email_or_too_new_does_not_count(phoned, 
     assert "after the email arrived" in after.why and "too new" in too_new.why
 
 
-async def test_a_minimum_age_of_zero_lets_a_number_changed_the_day_before_count(phoned, actions, monkeypatch):
+async def test_a_minimum_age_of_zero_lets_a_number_older_than_the_change_window_count_and_a_swap_inside_it_never_does(phoned, actions, monkeypatch):
     monkeypatch.setattr(settings, "finance_callback_min_age_days", 0)
     await held()
     await phoned.import_contacts("ecorp", {"umbrella": [("phone", "5559999")]}, EMAIL_AT - timedelta(days=1))
 
-    assert (await confirm_by_phone(phone="555-9999")).status == "recorded"
+    refused = await confirm_by_phone(phone="555-9999")
+    assert refused.status == "refused" and "replaced another" in refused.why, "age is not the only test: the number swapped in the day before cannot confirm the change"
+
+    monkeypatch.setattr(settings, "finance_contact_change_window_days", 1)
+    await phoned.import_contacts("ecorp", {"umbrella": [("phone", "5558888")]}, EMAIL_AT - timedelta(days=3))
+    assert (await confirm_by_phone(phone="555-8888", call="tc-2")).status == "recorded", "outside the window it is only an older number"
 
 
 async def test_an_essay_as_the_note_is_refused(phoned, actions):
@@ -196,8 +205,9 @@ async def test_the_pending_list_names_the_numbers_to_call_the_changes_and_where_
     await confirm_by_phone(by="maya")
     after = await _list_pending_impl(CTX)
 
-    assert "callback numbers (on file before the email): 5550100 (first load)" in before and "5559999" not in before.split("changed in the 30 days")[0]
-    assert "changed in the 30 days before the email: phone 5559999" in before and "no callback recorded" in before
+    numbers = before.split("callback numbers (on file before the email): ")[1].split(";")[0]
+    assert numbers == "5550100 (first load)", "the number swapped in two days before the email is not offered as one to call"
+    assert before.count("CONTACT CHANGED BEFORE THIS BANK CHANGE: phone 5559999 (added 2026-12-08)") == 1 and "no callback recorded" in before
     assert "latest callback: confirmed by maya" in after and "to 5550100" in after
 
 
@@ -232,3 +242,96 @@ async def test_the_tool_refuses_without_a_context_and_with_an_empty_number_or_an
 
 def test_the_clock_the_tests_use_is_utc_and_before_the_email():
     assert FIRST_LOAD < EMAIL_AT and EMAIL_AT.tzinfo is UTC and datetime.now(UTC) > EMAIL_AT
+
+
+# --- a contact that moved around the email (pattern 196) -----------------------------------------------------------------
+
+
+CONTROLLER = {"tenant": "ecorp", "principal": "controller", "claims": {}}
+
+
+async def test_a_hold_for_a_bank_change_after_the_phone_was_swapped_says_so_and_tells_the_team_once_without_naming_anyone(phoned, actions):
+    await phoned.import_contacts("ecorp", {"umbrella": [("phone", "5559999")]}, EMAIL_AT - timedelta(days=10))
+    channel = RecordingTeamChannel()
+
+    with team_channel.overriding(channel):
+        said = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-1")
+        again = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-2")
+
+    assert said.startswith("Recorded pending action") and "ALERT: CONTACT CHANGED BEFORE THIS BANK CHANGE: phone 5559999" in said
+    assert "call the number the vendor had before" in said
+    assert again.startswith("Already recorded") and "ALERT" not in again
+    [notice] = channel.posted
+    assert (notice["channel"], notice["severity"], notice["tenant"], notice["domain"]) == (TEAM_CHANNEL, "critical", "ecorp", "finance")
+    message = str(notice["message"])
+    assert "1 replaced shortly before the email" in message
+    assert not any(secret in message.casefold() for secret in ("5559999", "umbrella", "erp-9", "vb-1")), "counts only: no vendor, number, invoice or email in the channel"
+
+
+async def test_a_hold_for_a_bank_change_with_no_contact_moved_is_recorded_quietly(phoned, actions):
+    channel = RecordingTeamChannel()
+
+    with team_channel.overriding(channel):
+        said = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-1")
+
+    assert said.startswith("Recorded pending action") and "ALERT" not in said
+    assert channel.posted == []
+
+
+async def test_a_phone_replaced_after_the_email_but_before_the_hold_is_the_same_sequence_the_other_way_round(phoned, actions):
+    await phoned.import_contacts("ecorp", {"umbrella": [("phone", "5558888")]}, EMAIL_AT + timedelta(hours=2))
+
+    channel = RecordingTeamChannel()
+    with team_channel.overriding(channel):
+        said = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-1")
+
+    assert "CONTACT CHANGED AFTER THE EMAIL ARRIVED: phone 5558888" in said and "CONTACT CHANGED BEFORE" not in said
+    assert [n["severity"] for n in channel.posted] == ["critical"] and "1 replaced after it" in str(channel.posted[0]["message"])
+
+
+async def test_a_duplicate_hold_is_never_a_sequence_even_for_a_vendor_whose_phone_moved(phoned, actions):
+    await phoned.import_contacts("ecorp", {"umbrella": [("phone", "5559999")]}, EMAIL_AT - timedelta(days=10))
+    channel = RecordingTeamChannel()
+
+    with team_channel.overriding(channel):
+        out = await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-dup")
+
+    assert out.status == "recorded" and out.sequence == "" and channel.posted == []
+
+
+async def test_a_call_to_the_swapped_number_is_refused_with_the_reason_and_one_to_the_number_from_before_is_recorded(phoned, actions):
+    await held()
+    await phoned.import_contacts("ecorp", {"umbrella": [("phone", "5559999")]}, EMAIL_AT - timedelta(days=10))
+
+    to_the_swap = await confirm_by_phone(phone="555-9999")
+    to_the_old = await confirm_by_phone(phone="555-0100", call="tc-2")
+
+    assert to_the_swap.status == "refused" and "Call the number the vendor had before" in to_the_swap.why
+    assert to_the_old.status == "recorded"
+
+
+async def test_a_vendor_list_that_moves_a_phone_while_a_bank_change_hold_is_open_names_that_vendor_as_held(phoned, actions):
+    await held()
+
+    moved = await usecases.import_vendor_file("ecorp", "v.csv", b"Vendor,Phone\numbrella,555-7777\n")
+    again = await usecases.import_vendor_file("ecorp", "v.csv", b"Vendor,Phone\numbrella,555-7777\n")
+
+    assert moved.contacts.changed == (("umbrella", "phone"),) and moved.held == ("umbrella",)
+    assert again.contacts.changed == () and again.held == (), "the same list again moves nothing"
+
+
+async def test_a_vendor_list_that_moves_a_phone_with_no_hold_open_is_a_change_but_not_a_held_one(phoned, actions):
+    moved = await usecases.import_vendor_file("ecorp", "v.csv", b"Vendor,Phone\numbrella,555-7777\n")
+
+    assert moved.contacts.changed == (("umbrella", "phone"),) and moved.held == ()
+
+
+async def test_a_released_hold_no_longer_makes_a_moved_phone_a_held_one(phoned, actions):
+    await held()
+    await confirm_by_phone(by="maya")
+    released = await usecases.release_hold("ecorp", "sam", "ERP-9", "the vendor confirmed by phone")
+    assert released.status == "released"
+
+    moved = await usecases.import_vendor_file("ecorp", "v.csv", b"Vendor,Phone\numbrella,555-7777\n")
+
+    assert moved.held == ()

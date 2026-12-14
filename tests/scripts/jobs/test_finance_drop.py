@@ -3,7 +3,7 @@
 Held here: a statement that foots goes in and starts a bank check whose reference names the day and the file; one that does not foot is refused whole, stored nowhere, and the team's notice carries
 no account or amount from it; a file dropped twice adds and tells nothing the second time; bills, vendors and batches take their own paths; a failure that is not the file's leaves it in place and is
 refused only on the third try; and every file ends in `done/` or `refused/` with a note beside it."""
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,6 +12,7 @@ from app.core import metrics
 from app.core.config import settings
 from app.core.system_runs import valid_ref
 from app.domains.finance import usecases
+from app.domains.finance.action_tools import TEAM_CHANNEL
 from app.domains.finance.ports import (
     action_store,
     callback_store,
@@ -21,14 +22,17 @@ from app.domains.finance.ports import (
 )
 from app.mailbox.watch import SignInRefusedError
 from app.ports.outbound import storage
+from app.ports.outbound.mail import mail_store
 from app.ports.outbound.notify import team_channel
 from scripts.jobs import finance_drop as drop
+from scripts.jobs.finance_batch_screen import CHANNEL
 from scripts.tools.finance_load import load
 from tests.conftest import metric_value
 from tests.fakes.actions import InMemoryActionStore
 from tests.fakes.callbacks import InMemoryCallbackStore
 from tests.fakes.documents import InMemoryObjectStore
 from tests.fakes.ledger import InMemoryLedgerStore
+from tests.fakes.mail import InMemoryMailStore
 from tests.fakes.payment_runs import InMemoryPaymentRunStore
 from tests.fakes.payment_screen import InMemoryPaymentScreenStore
 from tests.fakes.team_channel import RecordingTeamChannel
@@ -343,3 +347,29 @@ async def test_a_statement_whose_money_out_is_to_people_who_are_not_vendors_is_t
     await run()
 
     assert [n["severity"] for n in channel.posted] == ["info"] and "left the bank" not in channel.posted[0]["message"]
+
+
+async def test_a_vendor_list_that_moves_a_phone_while_a_bank_change_hold_is_open_says_so_by_count_and_names_the_vendor_only_beside_the_file(world):
+    files, channel = world
+    mailbox = InMemoryMailStore()
+    mailbox.seed("ecorp", "VB-1", category="vendor_billing", sender="billing@acme.example", received_at=NOW - timedelta(days=1))
+    put(files, "bills", "bills-us.csv", BILLS)
+    put(files, "vendors", "first.csv", VENDORS)
+    await run()
+    with mail_store.overriding(mailbox):
+        held = await usecases.hold_payment("ecorp", "controller", "1001", "bank_details_changed", "call-hold", "VB-1")  # Acme's open bill
+    assert held.status == "recorded"
+    channel.posted.clear()
+    put(files, "vendors", "second.csv", VENDORS.replace(b"555-0100", b"555-9999"))
+
+    await run()
+
+    [notice] = channel.posted
+    assert notice["severity"] == "critical" and "1 of them have a hold for changed bank details still open" in str(notice["message"])
+    assert "Acme" not in str(notice["message"]) and "555" not in str(notice["message"]), "the count goes to the channel, the vendor beside the file"
+    [done] = [k for k in where(files, "done") if k.endswith("second.csv")]
+    assert b"held for changed bank details, contact moved after the request: Acme Corp, Inc." in files.objects[done + ".txt"]
+
+
+def test_the_hold_tool_and_the_drop_job_tell_the_same_channel():
+    assert TEAM_CHANNEL == CHANNEL

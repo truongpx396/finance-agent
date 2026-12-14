@@ -563,6 +563,9 @@ class Settings(BillingSettings):
     # A callback for a hold on changed bank details must go to a number the vendor had on file BEFORE the email (docs/TOOL_PATTERNS.md 196). One added after the tenant's first load of vendors must also have been
     # on file this many days before the email: changing a vendor's phone and then its bank account is one attack in two steps. 0 trusts any number that was on file before the email.
     finance_callback_min_age_days: int = Field(default=7, ge=0)
+    # A phone or an email that REPLACED another this many days before a bank-change email (or after it) is a change sequence (docs/TOOL_PATTERNS.md 196): the team is told, and a replacement made inside
+    # the window cannot be the number a callback goes to, whatever its age. The first load of vendors and a vendor's first number are never replacements.
+    finance_contact_change_window_days: int = Field(default=30, ge=1)
     # The payment run (docs/TOOL_PATTERNS.md 198): the name on the bank file, and the account each currency is paid FROM, `EUR=DE89370400440532013000:COBADEFFXXX,USD=GB82WEST12345698765432` (the BIC is optional).
     # An operator's setting and never the model's: a run that named its own paying account would be a way to move money out of any account. Empty: no run is written.
     finance_payer_name: str = ""

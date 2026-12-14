@@ -3,7 +3,7 @@
 What a model does in the demo (reads the email, sends the investigators out, explains) is not here and has not been rehearsed. What is here is everything that must be true under it: the files load, a forged
 "new bank details" email holds PayStream's invoices, a payment run leaves them out, a vendor who says it did not ask keeps the hold in place, a payment someone makes by hand anyway is found on the next
 statement, and the numbers on screen are the ones this prints."""
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
@@ -123,3 +123,17 @@ async def test_a_run_payment_the_bank_sent_to_another_account_is_found_even_thou
     assert checked.ok
     assert [(t.payment.line.invoice_id, t.bank.counterparty_account) for t in got.trace.redirected] == [("B-7710", "NL91ABNA0417164300")]
     assert [t.payment.line.invoice_id for t in got.trace.traced] == ["B-3302"] and got.trace.problems == 1
+
+
+async def test_a_phone_swapped_before_the_forged_email_is_told_with_the_hold_and_only_the_number_from_before_can_be_called(story):
+    """Demo step 1b: `vendors-moved.csv` is dropped, then the email arrives. The new number is PayStream's own reply line as far as the books can tell; it is the first step of the fraud."""
+    moved = await usecases.import_vendor_contacts(T, "vendors-moved.csv", demo.vendors_csv(moved=True).encode(), EMAIL_AT - timedelta(hours=1))
+    assert moved.changed == (("PayStream", "phone"),)
+
+    out = await usecases.hold_payment(T, "finance-run", "B-5001", "bank_details_changed", "hold-1", "VB-1")
+
+    assert out.status == "recorded" and "CONTACT CHANGED BEFORE THIS BANK CHANGE: phone +442079460999" in out.sequence
+    to_the_new = await confirm_by_phone(phone="+44 20 7946 0999")
+    to_the_old = await confirm_by_phone(phone="+44 20 7946 0100", call="tc-2")
+    assert to_the_new.status == "refused" and "too new" in to_the_new.why, "an hour old: the age rule already refuses it; the swap rule is what refuses one that waited (test_callback.py)"
+    assert to_the_old.status == "recorded"

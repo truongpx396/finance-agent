@@ -6,6 +6,9 @@ email. Insurers make that call a condition of paying a claim, so it is not enoug
 - A number counts only if it was on file BEFORE the email arrived. A number from the email, or added after it, proves nothing.
 - A number added to the vendor's record after the first load (a change, or a new vendor) must also have been there for `min_age` before the email: changing a vendor's phone and then asking to change its
   bank account is the same attack in two steps. The first load of a tenant's vendors (`baseline`) is trusted as it is: nothing earlier exists to compare it with.
+- A number that REPLACED another one shortly before the email (the vendor had a phone, then got a different one inside the change window) cannot confirm it either, even when it is older than `min_age`:
+  the attacker who swaps the phone and waits a week gets a callback that rings him. The call goes to the number the vendor had before. A contact added after the email is the same attack the other way
+  round, and is reported (`change_sequence`), never trusted.
 - The latest call decides: a vendor who says it did not ask for the change ends the matter, whatever was said before.
 - The person who records the call is not the person who lifts the hold: two people, each in their own signed-in conversation.
 
@@ -58,21 +61,45 @@ def _eligible(contact: Contact, email_received: datetime, min_age: timedelta) ->
     return contact.baseline or contact.first_seen <= email_received - min_age
 
 
-def callback_numbers(contacts: Sequence[Contact], email_received: datetime | None, min_age: timedelta) -> list[Contact]:
-    """The numbers a callback may go to: on file before the email, and old enough unless they came with the first load. Without the email's time there are none."""
+def callback_numbers(contacts: Sequence[Contact], email_received: datetime | None, min_age: timedelta, window: timedelta) -> list[Contact]:
+    """The numbers a callback may go to: on file before the email, old enough unless they came with the first load, and not a number that replaced another inside `window` before the email.
+    Without the email's time there are none."""
     if email_received is None:
         return []
-    return sorted((c for c in contacts if c.kind == PHONE and _eligible(c, email_received, min_age)), key=lambda c: (c.first_seen, c.value))
+    swapped = change_sequence(contacts, email_received, window).before
+    return sorted((c for c in contacts if c.kind == PHONE and _eligible(c, email_received, min_age) and c not in swapped), key=lambda c: (c.first_seen, c.value))
 
 
-def recent_changes(contacts: Sequence[Contact], email_received: datetime | None, window: timedelta) -> list[Contact]:
-    """Contacts added within `window` before the email that are not part of the first load: a phone or an email changed shortly before a request to change the bank account."""
+@dataclass(frozen=True)
+class ChangeSequence:
+    """A vendor's phone or email replaced around the time of a request to change its bank account: the first two steps of the usual fraud, in either order. `before`: replaced within the window
+    before the email, so the callback number may be the attacker's. `after`: replaced once the email had arrived, so the number a person is about to call may be the attacker's."""
+
+    before: tuple[Contact, ...] = ()
+    after: tuple[Contact, ...] = ()
+
+    @property
+    def found(self) -> bool:
+        return bool(self.before or self.after)
+
+
+def _replacements(contacts: Sequence[Contact]) -> list[Contact]:
+    """The contacts that came in after another of the same kind and not with the first load: a phone or an email that moved. A vendor's first number, or a new vendor's, is not a replacement."""
+    return [c for c in contacts if not c.baseline and any(o.kind == c.kind and o.first_seen < c.first_seen for o in contacts)]
+
+
+def change_sequence(contacts: Sequence[Contact], email_received: datetime | None, window: timedelta) -> ChangeSequence:
+    """Which of a vendor's contacts were replaced within `window` before the email, and which after it. Without the email's time nothing can be ordered, so nothing is found."""
     if email_received is None:
-        return []
-    return [c for c in contacts if not c.baseline and email_received - window <= c.first_seen < email_received]
+        return ChangeSequence()
+    moved = _replacements(contacts)
+    return ChangeSequence(
+        before=tuple(c for c in moved if email_received - window <= c.first_seen < email_received),
+        after=tuple(c for c in moved if c.first_seen >= email_received),
+    )
 
 
-def callback_refusal(phone: str, contacts: Sequence[Contact], email_received: datetime | None, min_age: timedelta) -> str | None:
+def callback_refusal(phone: str, contacts: Sequence[Contact], email_received: datetime | None, min_age: timedelta, window: timedelta) -> str | None:
     """None when a call to `phone` may be recorded for an email received at `email_received`; else why not, in words a person can act on."""
     number = normalize_phone(phone)
     if not number:
@@ -87,18 +114,25 @@ def callback_refusal(phone: str, contacts: Sequence[Contact], email_received: da
         if newest.first_seen >= email_received:
             return f"That number was added on {newest.first_seen.date()}, after the email arrived: it cannot confirm the email."
         return f"That number was added on {newest.first_seen.date()}, less than {min_age.days} day(s) before the email, and not with the first load of vendors: it is too new to confirm a change."
+    swapped = change_sequence(contacts, email_received, window).before
+    if all(c in swapped for c in known if _eligible(c, email_received, min_age)):
+        newest = max(known, key=lambda c: c.first_seen)
+        return (
+            f"That number replaced another on {newest.first_seen.date()}, within {window.days} day(s) before the email: a number swapped in just before a bank change cannot confirm it. "
+            "Call the number the vendor had before."
+        )
     return None
 
 
 def release_refusal(
-    *, callback: Callback | None, contacts: Sequence[Contact], email_received: datetime | None, min_age: timedelta, releaser: str
+    *, callback: Callback | None, contacts: Sequence[Contact], email_received: datetime | None, min_age: timedelta, window: timedelta, releaser: str
 ) -> str | None:
     """None when a hold for changed bank details may be lifted by `releaser`; else why not. `callback` is the latest call recorded for the email."""
     if callback is None:
         return "No callback is recorded for this hold. Phone the vendor on a number it had on file before the email, then record the call (record_callback)."
     if not callback.confirmed:
         return f"The latest callback ({callback.called_at.date()}, by {callback.called_by}) says the vendor did not ask for this change: the hold stays."
-    problem = callback_refusal(callback.phone, contacts, email_received, min_age)
+    problem = callback_refusal(callback.phone, contacts, email_received, min_age, window)
     if problem is not None:
         return f"The recorded callback does not count: {problem}"
     if callback.called_by == releaser:

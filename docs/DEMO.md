@@ -33,6 +33,8 @@ Open the web page (one domain: *Finance / Payment control*) and the RustFS conso
 Within ten seconds the team channel says: *Vendor list vendors.csv: 3 vendor(s), 6 phone or email added.* and *Bill file bills.csv: 5 invoice(s) and 0 credit note(s) read, 5 new.* Each file moves to `done/`
 with a note beside it. One bill, `5001`, is PayStream's `INV-5001` entered a second time.
 
+**1b. A phone is swapped (the first step of the fraud).** Drop `vendors-moved.csv` under `.../inbox/vendors/`: the same list with PayStream's phone replaced. The team channel says *1 vendor(s) now have a different phone or email than before* and marks it critical; the note beside the file names PayStream. The bank-change email that follows is held as before, and its hold now ends with *ALERT: CONTACT CHANGED BEFORE THIS BANK CHANGE*, the team is told again, and the new number is never offered to call.
+
 **2. An email arrives.** `make mail-demo SCENARIO=13` sends PayStream's "our remittance account is changing". The watcher checks it (a lookalike domain is held back before any model reads it), and a run starts in
 finance. The playbook sends the `vendor-change-investigator` out in the same step as its own lookups: it reads the email's checks, the firm's payment policy and the insurer's condition, and reports the
 document titles. The agent proposes a hold on each of PayStream's three unpaid invoices, naming the email. A person approves each. What a person then sees:
