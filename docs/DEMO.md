@@ -3,6 +3,8 @@
 You do not run commands during the demo. A file is dropped, an email arrives, a person talks to the agent, a bank statement lands. The containers do the rest, and every step leaves a trace.
 The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [FINANCE_CLOSE.md](FINANCE_CLOSE.md).
 
+**Two kinds of run.** A *payment run* (event 3) is a batch of payments that becomes one bank file; a person asks for it. A run that "starts on its own" (events 2 and 5) is an agent session started by an event; it reads and proposes, and pays nothing.
+
 ## The ten minutes
 
 | About | Show | Event below |

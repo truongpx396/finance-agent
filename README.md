@@ -22,6 +22,29 @@ Code computes every figure, a model explains and proposes, and a person approves
 
 * * *
 
+## 💼 What it does, in plain words
+
+A bookkeeping firm pays vendor bills for its clients. Money goes wrong in three ways: to the **wrong account** (a fake "we changed our bank details" email), **twice**, or with **no proof** anyone checked. This agent sits in front of the payment and works across what the firm already has: the client's **bills** (an export from QuickBooks or Xero), the **vendor list**, the vendors' **emails** and the **bank statement**.
+
+| When | What comes in | What the agent does | What comes out |
+|---|---|---|---|
+| **Any time** | A vendor emails "our bank account has changed" | Holds that vendor's unpaid bills and lists the phone numbers the firm had *before* the email, so a person can call the vendor on one of those | A hold, then a recorded call, then a release by a second person |
+| **Payment day** | The bills and vendor list, and a request: "prepare the payment run for everything due by 15 December" | Leaves out held and already-paid bills, checks each payment against the books and the vendor's last-paid account, and writes the rest as one bank file | A **bank file** (SEPA or NACHA). A person uploads it to the bank and the client's signatory approves it there. Nothing is sent from here |
+| **A day or two later, and every night** | The **bank statement**: what really left the account | Traces each payment out to the run that asked for it and the account it asked for, and matches bank lines to bills | A **worklist**: paid, part-paid, paid twice, paid outside any run, sent to another account, or left for a person |
+| **Whenever asked** | "Show me the record for this hold" | Assembles it from what was recorded | An **evidence page** (or CSV): the email and when it arrived, who phoned which number and what the vendor said, who lifted the hold and why |
+
+Everything arrives as files a person drops in a folder, plus a read-only mailbox. There is no live QuickBooks or bank connection yet.
+
+**What a firm gets**
+
+- **The wrong-account payment is stopped, not only flagged.** For the payments the firm prepares, lifting a hold takes a recorded call to a number the firm already had, and a second person.
+- **The cross-checking on payment day is done by code.** Books, vendor list, open holds and last-paid accounts are checked together, and the bank file holds only the payments that passed.
+- **What a bookkeeper watches every day is on one list:** what is on hold and why, what was paid twice, what left the bank that no run asked for, what nobody could place.
+- **Proof for the managing partner or an insurer,** per hold. It is assembled from the records, not signed.
+- **Nothing is made up and nothing moves on its own.** Code computes every figure, a person approves every write, and the agent never pays, posts to the ERP or contacts a vendor.
+
+**Two words that mean different things here.** A **payment run** is one batch of vendor payments paid together. A person asks for it when they pay (weekly is common, the firm decides) and it becomes one bank file. A **run of the agent** is one automatic session started by an event (an email, a statement, the nightly check): it reads and proposes, and pays nothing.
+
 ## ▶️ Run the demo
 
 The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo is started by events, not commands: a file dropped in a folder, an email, a person's question, a bank statement. What runs, in what order, and what has and has not been checked is [docs/DEMO.md](docs/DEMO.md).
