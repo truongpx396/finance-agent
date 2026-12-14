@@ -84,6 +84,19 @@ async def test_the_open_list_is_scoped_to_the_tenant_and_to_open_rows_and_return
     assert action.amount == Decimal("1180.00") and isinstance(action.amount, Decimal)
 
 
+async def test_the_holds_on_an_invoice_are_every_status_in_one_tenant_with_who_released_them_and_why(monkeypatch):
+    released = datetime(2026, 12, 11, 9, 0, tzinfo=UTC)
+    conn = _Connection([(3, "hold_payment", "ERP-9", "bank_details_changed", "1240.00", "EUR", "controller", None, "mail:VB-1", "released", "sam", released, "the vendor confirmed")])
+    _bind(monkeypatch, conn)
+
+    [hold] = await store.holds_on("ecorp", "ERP-9")
+
+    [(sql, params)] = conn.statements
+    assert "tenant = %s" in sql and "invoice_id = %s" in sql and "kind = 'hold_payment'" in sql and "status = 'open'" not in sql, "released holds are read too"
+    assert params == ["ecorp", "ERP-9"], "nothing is interpolated, and the tenant is a parameter"
+    assert (hold.status, hold.released_by, hold.released_at, hold.release_reason, hold.amount) == ("released", "sam", released, "the vendor confirmed", Decimal("1240.00"))
+
+
 async def test_the_evidence_goes_into_the_insert_as_the_last_parameter(monkeypatch):
     conn = _Connection([(7,)])
     _bind(monkeypatch, conn)

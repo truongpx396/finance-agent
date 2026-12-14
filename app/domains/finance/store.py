@@ -261,6 +261,19 @@ async def open_actions(tenant: str, kind: str | None = None) -> list[PendingActi
         return [PendingAction(id, k, inv, reason, Decimal(amount), ccy, by, at, ev) for id, k, inv, reason, amount, ccy, by, at, ev in await cur.fetchall()]
 
 
+async def holds_on(tenant: str, invoice_id: str) -> list[PendingAction]:
+    sql = (
+        "SELECT id, kind, invoice_id, reason, amount, currency, proposed_by, created_at, evidence, status, released_by, released_at, release_reason FROM fin_pending_actions "
+        "WHERE tenant = %s AND invoice_id = %s AND kind = 'hold_payment' ORDER BY id"
+    )
+    async with get_connection() as conn:
+        cur = await conn.execute(sql, [tenant, invoice_id])
+        return [
+            PendingAction(id, k, inv, reason, Decimal(amount), ccy, by, at, ev, status, released_by, released_at, why)
+            for id, k, inv, reason, amount, ccy, by, at, ev, status, released_by, released_at, why in await cur.fetchall()
+        ]
+
+
 async def release_holds(tenant: str, invoice_id: str, released_by: str, reason: str) -> list[int]:
     """Lifts the open holds on one invoice. Naturally idempotent: only a row still `open` changes, and it changes once, so a repeat finds nothing. The released row's idempotency key
     gets the row id appended, so the unique key is free for the next hold on the same invoice."""

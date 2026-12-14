@@ -25,6 +25,7 @@ TOOL_DISPLAY: dict[str, ToolDisplay] = {
     "trace_payments": ToolDisplay("Trace the money out to the payment runs", subject=_period),
     "screen_payment_batch": ToolDisplay("Screen a payment batch before it goes to the bank", subject=about("batch_id")),
     "list_pending_actions": ToolDisplay("List the holds waiting for the payment run"),
+    "get_hold_evidence": ToolDisplay("Show the evidence record of a hold", subject=about("invoice_id")),
     "read_vendor_page": ToolDisplay("Read a vendor's public page", describe=page_fetch, subject=site("url")),
     "hold_payment": ToolDisplay(
         "Hold an invoice's payment",

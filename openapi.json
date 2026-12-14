@@ -3,7 +3,7 @@
   "info": {
     "title": "Graph Agent Core API",
     "description": "A multi-tenant, multi-domain LangGraph RAG agent. A client starts a turn, reads its events as they stream, answers an approval the\nagent asks for, and lists its own past sessions. One graph serves every domain; `X-Domain` picks which (default `ecorp`).\n\n**Who is calling.** Behind the front door (the authlimit service) a client sends `Authorization: Bearer <access token>`; the door\nverifies it and gives the API a signed identity, so the tenant and person are never taken from a header or a body. Only a deployment run\nwith `AUTH_MODE=headers` (a developer's machine, the tests) reads `X-Tenant-Id` and `X-Principal-Id` as sent. Everything a caller reads or\nchanges is scoped to its tenant and person.\n\n**Errors.** A refusal the application makes is the canonical envelope `{\"code\", \"message\", \"details\"}`; switch on `code`, not on the\ntext. A turn's own failures arrive as an `error` event on its stream, in the same shape.\n\n**Streams.** `POST /chat/stream/queued` and `GET /ingest/stream/{job_id}` answer with server-sent events, which OpenAPI describes only\nas a `text/event-stream` body; the event vocabulary is in the first route's description.\n\n**Compatibility.** Ignore an event `type`, an error `code` or a status value you do not know: a later version may add one.\n",
-    "version": "4.25.0"
+    "version": "4.26.0"
   },
   "servers": [
     {
@@ -3084,6 +3084,128 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/finance/holds/{invoice_id}/evidence": {
+      "get": {
+        "tags": [
+          "finance"
+        ],
+        "summary": "Hold Evidence",
+        "description": "Every hold ever recorded on the invoice, open or released, with the email it names, the numbers the firm already had, any phone or email replaced around the email, each call, and\nwho lifted the hold and why, ending in whether that meets the callback rule. Only the caller's own tenant is read.",
+        "operationId": "hold_evidence_v1_finance_holds__invoice_id__evidence_get",
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The ERP invoice id, as `list_pending_actions` prints it.",
+              "title": "Invoice Id"
+            },
+            "description": "The ERP invoice id, as `list_pending_actions` prints it."
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "html",
+                "csv",
+                "text"
+              ],
+              "type": "string",
+              "description": "`html` is a page to print or save as a PDF; `csv` one row per event; `text` the lines the agent shows.",
+              "default": "html",
+              "title": "Format"
+            },
+            "description": "`html` is a page to print or save as a PDF; `csv` one row per event; `text` the lines the agent shows."
+          },
+          {
+            "name": "x-tenant-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Header mode only: the tenant, as sent. Ignored in identity mode.",
+              "title": "X-Tenant-Id"
+            },
+            "description": "Header mode only: the tenant, as sent. Ignored in identity mode."
+          },
+          {
+            "name": "x-principal-id",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Header mode only: the principal, as sent. Ignored in identity mode.",
+              "title": "X-Principal-Id"
+            },
+            "description": "Header mode only: the principal, as sent. Ignored in identity mode."
+          },
+          {
+            "name": "x-internal-identity",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Identity mode only: the front door's signed identity. Never send it yourself; the front door overwrites it.",
+              "title": "X-Internal-Identity"
+            },
+            "description": "Identity mode only: the front door's signed identity. Never send it yourself; the front door overwrites it."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The record, in the form asked for.",
+            "content": {
+              "text/html": {},
+              "text/csv": {},
+              "text/plain": {}
+            }
+          },
+          "403": {
+            "description": "The caller is not staff."
+          },
+          "404": {
+            "description": "No hold was ever recorded on this invoice, or the finance domain is not enabled."
           },
           "422": {
             "description": "Validation Error",
@@ -6582,6 +6704,10 @@
     {
       "name": "system-runs",
       "description": "A service account a deployment's own pipeline uses (the mail watcher) starts a turn for one event; the team's approvers answer what it pauses on."
+    },
+    {
+      "name": "finance",
+      "description": "The payment-control assistant's records for the team: the evidence record of a hold (who phoned which number, who lifted it)."
     },
     {
       "name": "notices",

@@ -81,6 +81,7 @@
     { "text": "What do we still owe Umbrella Logistics?", "tools": ["vendor_position"] },
     { "text": "Screen payment batch 0123456789ab before it goes to the bank.", "tools": ["screen_payment_batch"] },
     { "text": "Which holds are waiting for the payment run?", "tools": ["list_pending_actions"] },
+    { "text": "Show me the evidence record for the hold on ERP-9: who phoned which number, and who released it.", "tools": ["get_hold_evidence"] },
     { "text": "Invoice ERP-115 looks like a second copy of ERP-114. Hold its payment.", "tools": ["hold_payment"] },
     { "text": "Release the hold on ERP-115: the vendor confirmed by phone that it is a different invoice.", "tools": ["release_hold"] },
     { "text": "I phoned Umbrella Logistics on 555-0100 about their email VB-1 and they confirmed the new bank details. Record the callback.", "tools": ["record_callback"] },

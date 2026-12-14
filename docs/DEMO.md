@@ -70,6 +70,8 @@ The latest callback (2026-12-13, by maya) says the vendor did not ask for this c
 
 A call to a number that is not on file, or one added after the email, is refused with the reason; a confirmed call recorded by one person is lifted only by another. The number to dial is the one beside the hold, never the one in the email.
 
+**4b. The record.** *Show me the evidence record for the hold on B-5001.* (`get_hold_evidence`, a read). The same record is a page and a CSV for the managing partner or the insurer: `GET /v1/finance/holds/B-5001/evidence?format=html` (or `csv`), signed in as staff. It lists, in order, the email's arrival, any phone replaced around it, the hold, each call with its number and what the vendor said, and the release with who and why, and ends with whether that meets the callback rule.
+
 **5. The bank statement lands.** The made-up bank turns the run into the statement a bank would send, plus a payment nobody asked for (someone paid PayStream by hand anyway):
 
 ```bash

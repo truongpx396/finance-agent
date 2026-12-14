@@ -72,6 +72,7 @@ _ARGS: dict[str, dict] = {
     "read_vendor_page": {"url": _URL},
     "prepare_payment_run": {"invoice_ids": ["ERP-110"], "due_by": None},
     "list_pending_actions": {},
+    "get_hold_evidence": {"invoice_id": "ERP-115"},
 }
 _PER_DOMAIN: dict[str, dict[str, dict]] = {
     "ecorp": {"use_skill": {"name": "onboarding-brief"}, "run_subagent": {"subagent_name": "researcher", "task": "t"}},
