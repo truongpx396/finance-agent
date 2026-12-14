@@ -44,27 +44,27 @@ Ask: *Prepare the payment run for everything due by 15 December.* · *Did anythi
 
 - **One check across the vendor's email, the books and the bank.** A "we changed our bank account" email holds that vendor's unpaid invoices; the payment run is screened against the books; the bank statement shows what was really paid. Payment apps see only the payments made through them, and the ERP's AI sees only one company's books.
 - **No made-up numbers.** Plain code computes every figure and verdict. An answer that states a figure no tool returned is sent back ([pattern 180](docs/GRAPH_PATTERNS.md)). What the code cannot place goes to a person.
-- **Nothing moves money on its own.** The agent's only writes are a hold and its release, each approved by a person and recorded exactly once. It never pays, posts to the ERP or changes where a vendor is paid.
-- **It does not redo the ERP's job.** QuickBooks and Xero match the easy lines and close the month. This agent covers what they miss: a payment to an unconfirmed account, an invoice paid twice, and the lines no rule could place.
+- **Nothing moves money on its own.** The agent's only writes are a hold, its release, a recorded callback and a payment run (a bank file in the outbox), each approved by a person and recorded exactly once. It never pays, posts to the ERP, changes where a vendor is paid or contacts a vendor.
+- **It is not a better matcher.** QuickBooks and Xero match the easy lines and close the month. This agent matches bank lines only to find what a control needs after the money left: a payment no approved run asked for, or sent to another account than the run asked for, an invoice paid twice, and the lines no rule could place.
 
 ```text
-email ─► hold ─┐
-books ─► screen the payment run ─► (a person approves) ─► bank statement ─► matched, paid twice, or for a person
+email ─► hold ─► callback to a number on file ─► release (a second person) ─┐
+books ─► screen the payment run ─► bank file (a person uploads it) ─────────┴─► bank statement ─► traced to its run and account, paid twice, or for a person
 ```
 
 ## 📋 Status
 
 | | |
 |---|---|
-| **Built** | Bank-change email → hold · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · matching with a reason per line · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own · a bank-change hold lifted only after a recorded callback by a second person · investigators (subagents) that read the firm's own documents, with a web search behind a person · the payment run: a bank file with only the payments the screen found clean, and every payment out traced back to an approved run and the account it asked for (a redirect is seen) · the number check · tests for each |
+| **Built** | Bank-change email → hold → recorded callback → release, with an evidence page per hold · a phone changed before the bank details is a critical alert · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · a payment run that writes the bank file (SEPA, or NACHA for US dollars) without held or unclean payments · every payment out traced to its run and account · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own
 | **Next** | The demo rehearsed on the hosted model · the approver's identity passed to the tools |
 | **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
 
 What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
 
-## 🧮 How a line is decided
+## 🧮 How a bank line is decided
 
-`reconcile` pairs each bank line with an invoice by an invoice number in the memo (`INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice), a vendor name from a table a person can
+This is the matching the *after* check stands on, not the product: it is how the daily check knows a payment was made twice, came short, or cannot be placed. `reconcile` pairs each bank line with an invoice by an invoice number in the memo (`INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice), a vendor name from a table a person can
 read and correct, and an exact amount. Every decision carries the sentence that justifies it, and anything it cannot settle is left for a person.
 
 | Outcome | Meaning |
@@ -82,7 +82,7 @@ The seeded month scores 1.00 on every outcome. **That is a regression guard, not
 
 ## 🛠️ The tools
 
-All five are `read_only`, tenant-scoped, take a period, a vendor or a batch id (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo,
+The tools below are `read_only`, tenant-scoped, take a period, a vendor, an invoice or a batch id (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo,
 the reason a row was refused) is returned inside the untrusted frame.
 
 | Tool | Answers |
@@ -92,6 +92,10 @@ the reason a row was refused) is returned inside the untrusted frame.
 | `find_duplicate_payments(start, end)` | Payments made a second time, the first payment, the amount that may be recoverable, and the ERP double entries |
 | `vendor_position(vendor)` | One vendor's invoices (settled, part-paid, open) and what is still owed per currency |
 | `screen_payment_batch(batch_id)` | A payment batch a person submitted, checked line by line against the books: a held or already-paid invoice, an unknown payee, an account that is not the one last paid; says whether the batch is safe to send |
+| `trace_payments(start, end)` | Each payment out of the bank against the approved payment runs: traced, outside every run, sent to another account than the run asked for, paid twice, or not yet seen |
+| `get_hold_evidence(invoice_id)` | One invoice's holds as an evidence record: the email and when it arrived, the number called, who called and what the vendor said, who released the hold and why |
+
+The writes are `hold_payment`, `release_hold`, `record_callback` and `prepare_payment_run`; each waits for a person's approval.
 
 Playbooks: [daily-bank-check](app/domains/finance/skills/daily-bank-check/SKILL.md) (the worklist, nightly or when asked), [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) (explains a batch that is not safe), [mail-vendor-bank-change](app/domains/finance/skills/mail-vendor-bank-change/SKILL.md) (holds a vendor's invoices after a bank-change email).
 
@@ -113,7 +117,7 @@ cp .env.example .env                                # then the keys it asks for
 make up                                             # Postgres, Redis, Qdrant, LiteLLM, Langfuse, ...
 # `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
 make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
-make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for the payment run to skip
+make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for a payables system that does not read this ledger (a payment run here already skips held invoices)
 make finance-screen ARGS="--tenant ecorp check batch.csv"  # screen a payment file (CSV or pain.001) before it goes to the bank: writes nothing, exit 1 when it is not safe
 make finance-invoices ARGS="--check --invoices bills.csv --currency USD --format us"   # read the ERP's invoices (one row per bill) and say what they hold: no database (drop --check and add --tenant ecorp to load them; --vendors adds the vendor list)
 make finance-statement ARGS="--check nov.sta"      # read a bank statement file (MT940, camt.053, CSV) and say whether it foots: no database, nothing stored (drop --check and add --tenant ecorp to import it)
