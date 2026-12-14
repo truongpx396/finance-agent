@@ -2,7 +2,7 @@
 
 ##@ Stack: start and stop
 
-up:  ## Start the infra: Postgres, Redis, Qdrant, LiteLLM, MinIO, Langfuse, the ML service (needs a native Ollama on the host)
+up:  ## Start the infra: Postgres, Redis, Qdrant, LiteLLM, RustFS, Langfuse, the ML service (needs a native Ollama on the host)
 	$(COMPOSE) up -d
 
 up-app:  ## Start the infra plus the containerized API, web client (http://localhost:8085) and workers (profile `app`)

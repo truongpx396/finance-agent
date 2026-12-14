@@ -1,6 +1,6 @@
-"""The finance drop folder against a REAL MinIO and a REAL Postgres (scripts/jobs/finance_drop.py).
+"""The finance drop folder against a REAL object store (RustFS, the image the dev stack runs) and a REAL Postgres (scripts/jobs/finance_drop.py).
 
-The unit tests drive the processor over in-memory fakes; this runs the adapters the finance-jobs container runs on: MinIO's recursive prefix listing and its delete, and the Postgres store's idempotent
+The unit tests drive the processor over in-memory fakes; this runs the adapters the finance-jobs container runs on: the object store's recursive prefix listing and its delete, and the Postgres store's idempotent
 imports. Only the team channel and the run starter are fakes (they need the front door). Self-skips (never fails) without Docker, like every `integration` test."""
 import uuid
 from contextlib import asynccontextmanager
@@ -17,7 +17,7 @@ from app.domains.finance.ports import action_store, ledger_store, payment_screen
 from app.ports.outbound import storage
 from app.ports.outbound.notify import team_channel
 from scripts.jobs import finance_drop as drop
-from tests.containers import ensure_minio, ensure_postgres
+from tests.containers import ensure_object_store, ensure_postgres
 from tests.fakes.team_channel import RecordingTeamChannel
 from tests.integration.schema_reapply import reapply
 
@@ -39,8 +39,8 @@ class Starter:
 
 
 @pytest.fixture
-def minio_endpoint() -> str:
-    return ensure_minio()["endpoint"]  # a sync fixture: the helper runs its own loop
+def store_endpoint() -> str:
+    return ensure_object_store()["endpoint"]  # a sync fixture: the helper runs its own loop
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def appdata_url() -> str:
 
 
 @pytest.fixture
-async def world(monkeypatch, minio_endpoint, appdata_url):
+async def world(monkeypatch, store_endpoint, appdata_url):
     for script in ("39-finance-ledger.sql", "40-finance-actions.sql", "43-finance-statements.sql", "45-finance-payment-screen.sql", "46-finance-tidy.sql", "47-finance-callbacks.sql", "48-finance-payment-runs.sql"):
         await reapply(appdata_url, script)
 
@@ -62,7 +62,7 @@ async def world(monkeypatch, minio_endpoint, appdata_url):
     monkeypatch.setattr(settings, "finance_drop_format", "us")  # the bill export in scenarios/ledger writes US dates and numbers
     monkeypatch.setattr(settings, "finance_drop_currency", "USD")
     bucket = f"finance-{uuid.uuid4().hex[:12]}"
-    for name, value in {"MINIO_ENDPOINT": minio_endpoint, "MINIO_ACCESS_KEY": "minioadmin", "MINIO_SECRET_KEY": "minioadmin", "MINIO_SECURE": False, "MINIO_BUCKET": bucket}.items():
+    for name, value in {"MINIO_ENDPOINT": store_endpoint, "MINIO_ACCESS_KEY": "minioadmin", "MINIO_SECRET_KEY": "minioadmin", "MINIO_SECURE": False, "MINIO_BUCKET": bucket}.items():
         monkeypatch.setattr(minio_adapter, name, value)
     monkeypatch.setattr(minio_adapter, "_client", None)
     monkeypatch.setattr(minio_adapter, "_bucket_ready", False)
@@ -71,7 +71,7 @@ async def world(monkeypatch, minio_endpoint, appdata_url):
         yield minio_adapter.MinioObjectStore(), channel
 
 
-async def test_a_statement_and_a_bill_file_dropped_in_minio_are_stored_told_and_moved_and_a_repeat_changes_nothing(world):
+async def test_a_statement_and_a_bill_file_dropped_in_the_object_store_are_stored_told_and_moved_and_a_repeat_changes_nothing(world):
     files, channel = world
     tenant = f"t-{uuid.uuid4().hex}"
     files.upload_bytes("finance-drop/inbox/statements/german.sta", MT940)
@@ -102,7 +102,7 @@ async def test_a_statement_and_a_bill_file_dropped_in_minio_are_stored_told_and_
     assert len(await store.bank_lines(tenant, date(2030, 1, 1))) == stored
 
 
-async def test_a_tampered_statement_in_minio_is_refused_with_its_reason_beside_it_and_nothing_stored(world):
+async def test_a_tampered_statement_in_the_object_store_is_refused_with_its_reason_beside_it_and_nothing_stored(world):
     files, channel = world
     tenant = f"t-{uuid.uuid4().hex}"
     files.upload_bytes("finance-drop/inbox/statements/tampered.sta", MT940.replace(b"D480,00", b"D470,00"))

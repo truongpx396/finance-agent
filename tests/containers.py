@@ -442,30 +442,25 @@ def ensure_qdrant() -> dict[str, str]:
     return _acquire("qdrant", _start)
 
 
-def ensure_minio() -> dict[str, str]:
-    """Real MinIO (same image deploy/dev/infra.yml's `minio` service uses), with the dev stack's root credentials. Returns `endpoint` as `host:port`."""
-    _require_docker("a real MinIO")
+def ensure_object_store() -> dict[str, str]:
+    """A real S3 server: the image deploy/dev/infra.yml's `rustfs` service runs (by digest), with the dev stack's root credentials. Returns `endpoint` as `host:port`."""
+    _require_docker("a real object store")
 
     def _start() -> dict[str, Any]:
         import httpx
         from testcontainers.core.container import DockerContainer
 
         container = (
-            DockerContainer(_shipped_image("minio"))
+            DockerContainer(_shipped_image("rustfs"))
             .with_exposed_ports(9000)
-            .with_env("MINIO_ROOT_USER", "minioadmin")
-            .with_env("MINIO_ROOT_PASSWORD", "minioadmin")
-            .with_command("server /data")
+            .with_env("RUSTFS_ACCESS_KEY", "minioadmin")
+            .with_env("RUSTFS_SECRET_KEY", "minioadmin")
         )
-        try:
-            container.start()
-        except Exception as exc:  # noqa: BLE001 - the image cannot be had: skip, never fail (below)
-            # Docker Hub's `minio/minio` repository no longer exists (MinIO stopped publishing community images), so a machine without a cached copy cannot pull what the dev stack runs.
-            pytest.skip(f"MinIO's image cannot be pulled ({type(exc).__name__}): the dev stack's `minio/minio` is gone from Docker Hub, so this runs only where a copy is cached")
+        container.start()  # no skip when the image cannot be pulled: the last one went missing from its registry unseen, because a skip hid it
         endpoint = f"{container.get_container_host_ip()}:{int(container.get_exposed_port(9000))}"
         for attempt in range(30):
             try:
-                httpx.get(f"http://{endpoint}/minio/health/live", timeout=2).raise_for_status()
+                httpx.get(f"http://{endpoint}/health", timeout=2).raise_for_status()
                 break
             except Exception:  # retry until the timeout below
                 if attempt == 29:
@@ -473,7 +468,7 @@ def ensure_minio() -> dict[str, str]:
                 time.sleep(1)
         return {"container_id": container.get_wrapped_container().id, "endpoint": endpoint}
 
-    return _acquire("minio", _start)
+    return _acquire("object-store", _start)
 
 
 # The page every REAL-browser crawl test renders (tests/integration/test_web_crawler_live.py,

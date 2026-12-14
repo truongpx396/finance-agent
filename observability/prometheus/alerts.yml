@@ -938,7 +938,7 @@ groups:
           summary: "Uploaded files are failing after acceptance"
           description: >-
             agent_upload_failed_total{reason} increased — a file reached
-            POST /ingest/upload but then failed to reach MinIO or publish
+            POST /ingest/upload but then failed to reach the object store or publish
             its ingest job. The object is cleaned up automatically; the
             underlying storage/Redis issue still needs a look.
 

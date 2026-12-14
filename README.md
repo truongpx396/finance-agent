@@ -35,7 +35,7 @@ python -m scripts.tools.finance_statement --check scenarios/statements/german-mt
 # The live demo: the containers do the work (see docs/DEMO.md, "Setup, once").
 make up-app && make front-door-up && make mail-demo-setup
 make finance-demo-files && make finance-demo-accounts && make finance-jobs-up
-#   then drop files in the MinIO console (http://localhost:9001), run `make mail-demo SCENARIO=13`, and talk to the agent on the web page.
+#   then drop files in the RustFS console (http://localhost:9001/rustfs/console/), run `make mail-demo SCENARIO=13`, and talk to the agent on the web page.
 ```
 
 Ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Give me today's worklist.*
