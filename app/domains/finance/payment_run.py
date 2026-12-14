@@ -19,12 +19,16 @@ from app.domains.finance.ports import (
     payment_run_store,
     payment_screen_store,
 )
+from app.domains.finance.rules.nacha import parse_ach_origin, render_nacha
 from app.domains.finance.rules.payment_run import (
     MAX_LINES,
+    FileFormat,
     LeftOut,
     RunLine,
     candidates,
+    choose_format,
     lines_to_screen,
+    next_banking_day,
     parse_payer_accounts,
     render_pain001,
     run_id,
@@ -47,6 +51,7 @@ class RunOutcome:
     why: str = ""  # a refusal's reason, in words a person can act on
     run_id: str = ""
     file_key: str = ""
+    file_format: FileFormat = "pain.001"
     execute_on: date | None = None
     lines: tuple[RunLine, ...] = ()
     left_out: tuple[LeftOut, ...] = ()
@@ -61,18 +66,19 @@ def _refused(why: str) -> RunOutcome:
 
 
 async def prepare_run(tenant: str, principal: str, invoice_ids: Sequence[str], due_by: date | None, *, now: datetime | None = None) -> RunOutcome:
-    """Writes the bank file for the invoices asked for (by id, or every bill due on or before `due_by`) and keeps the run. Only the lines the screen finds clean are in it; every other invoice is left out
-    with the reason. Raises nothing for a run with nothing clean: the outcome says so and no file is written."""
+    """Writes the bank file for the invoices asked for (by id, or every bill due on or before `due_by`) and keeps the run: a SEPA `pain.001` file, or a NACHA file when an operator has set a US ACH origin and
+    the run pays US dollars. Only the lines the screen finds clean are in it; every other invoice is left out with the reason. Raises nothing for a run with nothing clean: the outcome says so and no file is written."""
     when = now or datetime.now(UTC)
     ids = list(dict.fromkeys(i.strip() for i in invoice_ids if i.strip()))
     if not ids and due_by is None:
         return _refused("Say which invoices to pay (their ids, as a tool printed them) or the day they are due by: a run does not pay everything that is open.")
     if len(ids) > MAX_IDS:
         return _refused(f"{len(ids)} invoices were named; a run takes up to {MAX_IDS}. Split it.")
-    if not settings.finance_payer_name.strip() or not settings.finance_payer_accounts.strip():
-        return _refused("No paying account is set up: an operator sets FINANCE_PAYER_NAME and FINANCE_PAYER_ACCOUNTS. The agent never names the account the money leaves from.")
+    if not settings.finance_payer_name.strip() or not (settings.finance_payer_accounts.strip() or settings.finance_ach_origin.strip()):
+        return _refused("No paying account is set up: an operator sets FINANCE_PAYER_NAME and FINANCE_PAYER_ACCOUNTS (or FINANCE_ACH_ORIGIN for US dollars). The agent never names the account the money leaves from.")
     try:
         payers = parse_payer_accounts(settings.finance_payer_accounts)
+        origin = parse_ach_origin(settings.finance_ach_origin)
     except ValueError as exc:
         return _refused(str(exc))
 
@@ -89,10 +95,14 @@ async def prepare_run(tenant: str, principal: str, invoice_ids: Sequence[str], d
     chosen, left = candidates(invoices, owed, ids=ids, due_by=due_by, in_flight=waiting)
     if len(chosen) > MAX_LINES:
         return _refused(f"{len(chosen)} payments is more than a run takes ({MAX_LINES}): name fewer invoices or an earlier due date.")
-    lines, for_line, unplaceable = lines_to_screen(chosen, owed, accounts, payees, payers)
+    file_format, chosen, other_currency = choose_format(chosen, owed, ach=origin is not None)
+    left += other_currency
+    lines, for_line, unplaceable = lines_to_screen(chosen, owed, accounts, payees, {*payers, *(["USD"] if origin else [])}, ach=origin is not None)
     left += unplaceable
     verdict = await screening.screen_lines(tenant, lines, ()) if lines else None
     execute_on = (when + timedelta(days=1)).date()
+    if file_format == "nacha":
+        execute_on = next_banking_day(execute_on)  # an ACH effective date is a banking day
     clean: list[RunLine] = []
     if verdict is not None:
         clean, screened_out = split(for_line, lines, verdict, execute_on)
@@ -101,9 +111,12 @@ async def prepare_run(tenant: str, principal: str, invoice_ids: Sequence[str], d
         return RunOutcome("nothing_to_pay", why="Nothing passed the screen, so no file was written.", left_out=tuple(left))
 
     run = run_id(clean, execute_on)
-    file_key = f"{settings.finance_drop_prefix.strip('/')}/outbox/run-{run}.xml"
-    xml = render_pain001(clean, payer_name=settings.finance_payer_name, payers=payers, created=when, execute_on=execute_on)
-    await asyncio.to_thread(storage.object_store.get().upload_bytes, file_key, xml.encode("utf-8"), "application/xml")  # the same run is the same bytes, so a repeat writes the same file
+    prefix = f"{settings.finance_drop_prefix.strip('/')}/outbox/run-{run}"
+    if origin is not None and file_format == "nacha":
+        file_key, body, content_type = f"{prefix}.ach", render_nacha(clean, origin=origin, company_name=settings.finance_payer_name, created=when, effective_on=execute_on), "text/plain"
+    else:
+        file_key, body, content_type = f"{prefix}.xml", render_pain001(clean, payer_name=settings.finance_payer_name, payers=payers, created=when, execute_on=execute_on), "application/xml"
+    await asyncio.to_thread(storage.object_store.get().upload_bytes, file_key, body.encode("utf-8"), content_type)  # the same run is the same bytes, so a repeat writes the same file
     stored = StoredRun(run, principal, when, execute_on, file_key, tuple(clean), tuple(left))
     new = await payment_run_store.get().record_run(tenant, stored)
-    return RunOutcome("prepared" if new else "already_prepared", run_id=run, file_key=file_key, execute_on=execute_on, lines=tuple(clean), left_out=tuple(left))
+    return RunOutcome("prepared" if new else "already_prepared", run_id=run, file_key=file_key, file_format=file_format, execute_on=execute_on, lines=tuple(clean), left_out=tuple(left))

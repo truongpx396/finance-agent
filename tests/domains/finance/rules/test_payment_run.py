@@ -14,8 +14,10 @@ from app.domains.finance.rules.payment_run import (
     PayerAccount,
     RunLine,
     candidates,
+    choose_format,
     current_account,
     lines_to_screen,
+    next_banking_day,
     parse_payer_accounts,
     render_pain001,
     run_id,
@@ -121,6 +123,53 @@ def test_each_invoice_becomes_a_payment_at_what_is_still_owed_to_the_vendors_acc
     assert {n: i.id for n, i in for_line.items()} == {1: "ERP-1", 2: "ERP-4"}
     why = {x.invoice_id: x.why for x in left}
     assert "no account of globex is on file" in why["ERP-2"] and "no paying account is set up for JPY" in why["ERP-3"]
+
+
+US = "011401533:000123456789"
+
+
+def test_with_an_ach_origin_a_run_that_pays_us_dollars_is_a_nacha_file_that_holds_dollars_only_and_leaves_the_rest_out_with_the_reason():
+    invoices = [inv(1), inv(2, currency="EUR"), inv(3)]
+    owed = {"ERP-1": OPEN, "ERP-2": ("open", Decimal("55.00")), "ERP-3": OPEN}
+
+    fmt, kept, left = choose_format(invoices, owed, ach=True)
+
+    assert fmt == "nacha" and [i.id for i in kept] == ["ERP-1", "ERP-3"]
+    assert [(x.invoice_id, x.amount, x.currency) for x in left] == [("ERP-2", Decimal("55.00"), "EUR")] and "NACHA file, which holds US dollars only" in left[0].why and "EUR payments in their own run" in left[0].why
+
+
+def test_without_an_ach_origin_or_without_a_dollar_payment_the_run_is_the_sepa_file_and_nothing_is_left_out():
+    invoices = [inv(1), inv(2, currency="EUR")]
+
+    assert choose_format(invoices, {}, ach=False) == ("pain.001", invoices, [])
+    assert choose_format(invoices[1:], {}, ach=True) == ("pain.001", invoices[1:], [])
+
+
+@pytest.mark.parametrize(("day", "banking"), [(date(2026, 12, 14), date(2026, 12, 14)), (date(2026, 12, 18), date(2026, 12, 18)), (date(2026, 12, 19), date(2026, 12, 21)), (date(2026, 12, 20), date(2026, 12, 21))])
+def test_a_weekend_effective_date_moves_to_the_monday_and_a_weekday_stays(day, banking):
+    assert next_banking_day(day) == banking
+
+
+def test_for_a_nacha_file_a_dollar_invoice_whose_account_is_not_a_us_routing_and_account_or_whose_amount_does_not_fit_is_left_out_with_the_reason():
+    invoices = [inv(1), inv(2, vendor="globex"), inv(3, vendor="initech"), inv(4, amount="100000000.00")]
+    owed = {"ERP-1": OPEN, "ERP-2": OPEN, "ERP-3": OPEN, "ERP-4": ("open", Decimal("100000000.00"))}
+    accounts = {"acme": [KnownAccount(US, date(2026, 10, 1), None)], "globex": [KnownAccount(DE, date(2026, 10, 1), None)], "initech": [KnownAccount("011401534:123", date(2026, 10, 1), None)]}
+    invoices[3] = inv(4, vendor="acme", amount="100000000.00")
+
+    lines, _, left = lines_to_screen(invoices, owed, accounts, {}, {"USD"}, ach=True)
+
+    assert [ln.account for ln in lines] == [US]
+    why = {x.invoice_id: x.why for x in left}
+    assert "not a US routing number and account" in why["ERP-2"] and "not a US routing number and account" in why["ERP-3"], "an IBAN and a routing number with a wrong check digit cannot go in a NACHA file"
+    assert "more than one NACHA entry holds" in why["ERP-4"]
+
+
+def test_without_ach_the_same_dollar_invoice_to_an_iban_is_still_a_line_for_the_sepa_file():
+    accounts = {"globex": [KnownAccount(DE, date(2026, 10, 1), None)]}
+
+    lines, _, left = lines_to_screen([inv(2, vendor="globex")], {"ERP-2": OPEN}, accounts, {}, PAYERS)
+
+    assert [ln.account for ln in lines] == [DE] and left == []
 
 
 def _verdict(lines: list[BatchLine], statuses: dict[int, Status], unread=()) -> BatchVerdict:

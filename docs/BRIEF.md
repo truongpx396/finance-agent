@@ -44,7 +44,7 @@ This agent is **not** a better matcher. It is one check across the vendor's emai
 - **No real data yet.** The data is invented; no customer's file has been read. The readers ran on other people's public sample files. The pilot's first week is `--check` on a client's own files.
 - **Files, not live feeds.** A person exports the statement and the ERP's bills (or drops them in a folder). No bank API, no QuickBooks connection.
 - **The account a payment went to is checked only where the bank prints it.** MT940 and camt.053 do; many CSV exports do not, and the tool says how many payments it could not check.
-- **SEPA `pain.001` only** (no NACHA), and the bank file has not been uploaded to a bank.
+- **No bank has accepted the file yet.** It is SEPA `pain.001`, or NACHA (credits to checking, no balancing debit) for US dollars; the NACHA one is checked against the format's own arithmetic, not a bank's portal.
 - **"A second person" is the signed-in person of each conversation**, not whoever clicks approve.
 - **No model has run the agent's choices** (investigators, holds, explanations); only first decisions on a small local model were tested earlier. The logic underneath is tested with no model.
 - **Built on my own runtime** (approvals, exactly-once writes, tracing). The finance domain is new for this exercise ([ORIGIN.md](ORIGIN.md)).

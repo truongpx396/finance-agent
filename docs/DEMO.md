@@ -106,6 +106,6 @@ a tool that reaches outside (`web_search`, `read_vendor_page`) waits for a perso
 
 - **The data is invented**; no customer's file has been read. The readers have run on other people's public sample files (pattern 191).
 - **The account a payment went to is checked only where the bank prints it**: MT940 and camt.053 do, many CSV exports do not, and the tool says how many payments it could not check (pattern 200).
-- **The bank file is SEPA `pain.001` and has not been uploaded to a bank**; there is no NACHA file (pattern 198).
+- **The bank file has not been uploaded to a bank.** It is SEPA `pain.001`, or a NACHA file for US dollars when an ACH origin is set (patterns 198 and 201); the NACHA file is checked by a second implementation of the format, not by a bank.
 - **"A second person" is the signed-in person of each conversation**, not whoever clicks approve (pattern 196).
 - **The dev object store is RustFS**, pinned by digest: it replaced MinIO, whose image is no longer published, and it is a young project (1.0 in 2026). Production uses Spaces. Files in an old MinIO volume are not carried over (pattern 195).

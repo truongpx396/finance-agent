@@ -567,6 +567,10 @@ class Settings(BillingSettings):
     # An operator's setting and never the model's: a run that named its own paying account would be a way to move money out of any account. Empty: no run is written.
     finance_payer_name: str = ""
     finance_payer_accounts: str = ""
+    # US dollars by ACH (docs/TOOL_PATTERNS.md 201): `<the bank's routing number>:<the company identification the bank gave the client>:<the bank's name>`, e.g. `021000021:1234567890:JPMORGAN CHASE`. Set, a run
+    # of US dollar payments is a NACHA file (credits only; the bank's agreement offsets the client's account) and needs no USD entry above; unset, US dollars go in the SEPA file like any other currency.
+    # An operator's setting and never the model's, like the paying accounts.
+    finance_ach_origin: str = ""
     # An invoice in a run prepared within this many days is not paid by another run: the first run is still waiting for the bank. After it, a run that never reached the bank no longer blocks the invoice.
     finance_run_wait_days: int = Field(default=5, ge=1)
 

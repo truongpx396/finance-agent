@@ -72,6 +72,7 @@ x-app-env: &app-env
   FINANCE_CALLBACK_MIN_AGE_DAYS: ${FINANCE_CALLBACK_MIN_AGE_DAYS:-7}
   FINANCE_PAYER_NAME: ${FINANCE_PAYER_NAME:-}
   FINANCE_PAYER_ACCOUNTS: ${FINANCE_PAYER_ACCOUNTS:-}
+  FINANCE_ACH_ORIGIN: ${FINANCE_ACH_ORIGIN:-}
   FINANCE_RUN_WAIT_DAYS: ${FINANCE_RUN_WAIT_DAYS:-5}
   # Turn hints (specs/035, docs/RUNTIME_PATTERNS.md 168): off until the operator turns them on. A container does not read `.env`: before these lines HINTS_ENABLED=true there
   # left GET /chat/events a 404 and the page polling.
