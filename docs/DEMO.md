@@ -78,11 +78,24 @@ make finance-demo-drop            # or drop dec15.sta under finance-drop/inbox/s
 The statement must add up to its balances or the whole file is refused. It does, and the team is told as a **critical** notice, by count: *1 payment(s) left the bank that no approved payment run asked for.* A bank check starts, and `trace_payments` says:
 
 ```text
-Money out between 2026-12-15 and 2026-12-15: 3 line(s). Traced to a payment run: 2 (2 by the run's reference, 0 by amount and payee). Paid outside any run: 1. Paid an amount the run did not ask for: 0. ...
+Money out between 2026-12-15 and 2026-12-15: 3 line(s). Traced to a payment run: 2 (2 by the run's reference, 0 by amount and payee). Paid outside any run: 1. Paid to another account than the run asked for: 0. Paid an amount the run did not ask for: 0. ...
 - OUTSIDE 20261215-0003 | 2026-12-15 | 1,240.00 EUR | to PayStream | memo 'URGENT': no run asked for it
 ```
 
 The hold stopped the run, and the control still saw the payment someone made around it.
+
+**5b. The same payment, sent to the wrong account.** The name and the amount are the run's; only the account differs, which is what a name match cannot see. The made-up bank prints each payee's account, and `--redirect` sends one payment elsewhere:
+
+```bash
+make finance-demo-bank ARGS='run.xml --day 2026-12-15 --out var/finance-demo/dec15.sta --redirect "Marlowe Print=NL91ABNA0417164300"'
+```
+
+```text
+Paid to another account than the run asked for: 1. ...
+- REDIRECTED 20261215-0002 | 2026-12-15 | 420.00 EUR | went to NL91ABNA0417164300, run 921f66a575f2 asked for GB82WEST12345698765432 (Marlowe Print GmbH) for INV-7710
+```
+
+The same `critical` notice goes out, by count, and the accounts are in the note beside the file.
 
 ## Observe it
 
@@ -92,7 +105,7 @@ a tool that reaches outside (`web_search`, `read_vendor_page`) waits for a perso
 ## Limits, said before they are asked
 
 - **The data is invented**; no customer's file has been read. The readers have run on other people's public sample files (pattern 191).
-- **A payment is traced by the payee's name, not the account it went to**: a payment redirected to another account under the right name is not seen (pattern 199).
+- **The account a payment went to is checked only where the bank prints it**: MT940 and camt.053 do, many CSV exports do not, and the tool says how many payments it could not check (pattern 200).
 - **The bank file is SEPA `pain.001` and has not been uploaded to a bank**; there is no NACHA file (pattern 198).
 - **"A second person" is the signed-in person of each conversation**, not whoever clicks approve (pattern 196).
 - **The MinIO image the stack pulls no longer exists on Docker Hub.** It works where a copy is cached, and fails on a fresh machine (pattern 195).

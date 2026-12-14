@@ -289,12 +289,17 @@ async def _trace_payments_impl(start: str | None, end: str | None, ctx: Security
         period.line(),
         (
             f"Money out between {got.first} and {got.last}: {got.money_out} line(s). Traced to a payment run: {len(t.traced)} ({ref} by the run's reference, {len(t.traced) - ref} by amount and payee). "
-            f"Paid outside any run: {len(t.outside)}. Paid an amount the run did not ask for: {len(t.different)}. Paid twice under one reference: {len(t.twice)}. "
-            f"Run payments not seen on the bank: {len(t.unseen)}. Money out to someone who is not a vendor, not judged: {t.other_out}."
+            f"Paid outside any run: {len(t.outside)}. Paid to another account than the run asked for: {len(t.redirected)}. Paid an amount the run did not ask for: {len(t.different)}. "
+            f"Paid twice under one reference: {len(t.twice)}. Run payments not seen on the bank: {len(t.unseen)}. Money out to someone who is not a vendor, not judged: {t.other_out}."
         ),
     ]
+    if t.account_unchecked:
+        out.append(f"{t.account_unchecked} traced payment(s) could not be checked to the account: the bank's file does not print the other side's account, so they were matched on the reference or the name only.")
     rows = [
         f"- OUTSIDE {ln.id} | {ln.posted} | {money(ln.amount, ln.currency)} | to {ln.counterparty} | memo {ln.memo!r}: no run asked for it" for ln in t.outside[:MAX_LISTED]
+    ] + [
+        f"- REDIRECTED {x.bank.id} | {x.bank.posted} | {money(x.bank.amount, x.bank.currency)} | went to {x.bank.counterparty_account}, run {x.payment.run_id} asked for {x.payment.line.account} ({x.payment.line.payee}) for {x.payment.line.invoice_number}"
+        for x in t.redirected[:MAX_LISTED]
     ] + [
         f"- DIFFERENT {x.bank.id} | {x.bank.posted} | {money(x.bank.amount, x.bank.currency)} | run {x.payment.run_id} asked {money(x.payment.line.amount, x.payment.line.currency)} for {x.payment.line.invoice_number}"
         for x in t.different[:MAX_LISTED]
@@ -312,7 +317,7 @@ async def _trace_payments_impl(start: str | None, end: str | None, ctx: Security
 @tool(args_schema=PeriodArgs)
 async def trace_payments(config: RunnableConfig, start: str | None = None, end: str | None = None) -> str:
     """Whether the money that left the bank in a period is money a payment run asked for: each money-out line is traced to a run's payment (by the reference the run wrote into the remittance text, or by
-    amount and payee when the bank dropped it) and the rest are counted: paid OUTSIDE any run, paid a different amount, paid twice, and run payments not seen on the bank. Use it for "did anything leave the
+    amount and payee when the bank dropped it) and the rest are counted: paid OUTSIDE any run, paid to a REDIRECTED account (where the bank prints the other side's account), paid a different amount, paid twice, and run payments not seen on the bank. Use it for "did anything leave the
     bank that we did not approve?" and first thing in a daily check."""
     ctx = ctx_or_refuse(config, "trace_payments")
     if ctx is None:

@@ -2,6 +2,7 @@
 
 A run is really prepared (the screen, the file, the record), the bank's lines are really imported, and the answer is the tool's: counted by code, with the lines that matter named."""
 from datetime import date
+from decimal import Decimal
 
 from app.domains.finance import usecases
 from app.domains.finance.action_tools import (
@@ -18,10 +19,8 @@ async def bank_lines(*lines: BankLine) -> None:
     await usecases.import_ledger("ecorp", {}, [], list(lines), [])
 
 
-def out(i: str, who: str, amount: str, memo: str, day: date = DAY, currency: str = "USD") -> BankLine:
-    from decimal import Decimal
-
-    return BankLine(i, day, Decimal(amount), currency, memo, who, Direction.OUT)
+def out(i: str, who: str, amount: str, memo: str, day: date = DAY, currency: str = "USD", other_account: str = "") -> BankLine:
+    return BankLine(i, day, Decimal(amount), currency, memo, who, Direction.OUT, "main", other_account)
 
 
 async def test_a_run_the_bank_paid_is_traced_by_the_reference_written_into_its_remittance_text(ready):
@@ -71,3 +70,36 @@ async def test_the_tool_refuses_without_a_context_and_takes_the_month_so_far_whe
     said = await trace_payments.ainvoke({"start": None, "end": None}, config=CONFIG)
 
     assert NO_CTX_REFUSAL in str(refused) and said.startswith("Period: ") and "the month so far" in said and "Paid outside any run:" in said
+
+
+async def test_a_payment_the_bank_sent_to_another_account_is_named_redirected_by_the_tool_and_is_not_traced(ready):
+    prepared = await run()
+    line = prepared.lines[0]
+    elsewhere = "NL91ABNA0417164300"
+    assert elsewhere != line.account
+    await bank_lines(out("T5", "ACME CORP", str(line.amount), f"{line.invoice_number} {line.end_to_end_id}", other_account=elsewhere))
+
+    got = await usecases.trace_period("ecorp", DAY, DAY)
+    said = await trace_payments.ainvoke({"start": "2026-12-15", "end": "2026-12-15"}, config=CONFIG)
+
+    assert [t.bank.id for t in got.trace.redirected] == ["T5"] and got.trace.traced == []
+    assert "Paid to another account than the run asked for: 1." in said and "REDIRECTED T5" in said and elsewhere in said and line.account in said
+
+
+async def test_a_bank_that_prints_no_account_is_traced_and_the_tool_says_the_account_was_not_checked(ready):
+    prepared = await run()
+    ref = prepared.lines[0].end_to_end_id
+    await bank_lines(out("T6", "ACME CORP", "900.00", f"INV-0110 {ref}"))
+
+    said = await trace_payments.ainvoke({"start": "2026-12-15", "end": "2026-12-15"}, config=CONFIG)
+
+    assert "Traced to a payment run: 1" in said and "1 traced payment(s) could not be checked to the account" in said
+
+
+async def test_a_statement_read_again_with_the_account_adds_it_to_the_line_on_file(ready, ledger):
+    await bank_lines(out("T7", "ACME CORP", "10.00", "x"))
+
+    result = await usecases.import_ledger("ecorp", {}, [], [out("T7", "ACME CORP", "10.00", "x", other_account="DE89370400440532013000")], [])
+
+    assert (result.lines_added, result.lines_unchanged, result.lines_conflicting) == (0, 1, ())
+    assert [ln.counterparty_account for ln in await ledger.bank_lines("ecorp", DAY) if ln.id == "T7"] == ["DE89370400440532013000"]

@@ -25,8 +25,12 @@ def pay(ref: str, vendor: str, amount: str, currency="USD", n=1, number="INV-1")
 PAYMENTS = [pay(REF_A, "acme", "900.00", n=1), pay(REF_G, "globex", "250.00", "EUR", n=2, number="INV-2")]
 
 
-def bank(i: int, who: str, amount: str, memo="", day=DAY, currency="USD", direction=Direction.OUT) -> BankLine:
-    return BankLine(f"B{i}", day, Decimal(amount), currency, memo, who, direction)
+ACCOUNT = "DE89370400440532013000"  # the account the run asked for (`pay`)
+ELSEWHERE = "NL91ABNA0417164300"
+
+
+def bank(i: int, who: str, amount: str, memo="", day=DAY, currency="USD", direction=Direction.OUT, other_account="") -> BankLine:
+    return BankLine(f"B{i}", day, Decimal(amount), currency, memo, who, direction, "main", other_account)
 
 
 def run(lines, as_of=date(2026, 12, 16), payments=PAYMENTS):
@@ -90,3 +94,55 @@ def test_the_result_does_not_depend_on_the_order_the_lines_arrive_in():
     lines = [bank(2, "ACME CORP", "900.00", "late", day=date(2026, 12, 16)), bank(1, "ACME CORP", "900.00", f"INV-1 {REF_A}")]
 
     assert [t.bank.id for t in run(lines).traced] == [t.bank.id for t in run(list(reversed(lines))).traced] == ["B1"]
+
+
+# ---- the account (pattern 200): the payee's name is the one thing a redirected payment keeps ----
+
+
+def test_a_line_that_went_to_the_account_the_run_asked_for_is_traced_and_checked():
+    result = run([bank(1, "ACME CORP", "900.00", f"INV-1 {REF_A}", other_account=ACCOUNT)])
+
+    assert len(result.traced) == 1 and result.problems == 0 and result.account_unchecked == 0
+
+
+def test_the_runs_reference_with_the_right_name_and_amount_but_another_account_is_redirected_not_traced():
+    result = run([bank(1, "ACME CORP", "900.00", f"INV-1 {REF_A}", other_account=ELSEWHERE)])
+
+    assert [(t.bank.id, t.how) for t in result.redirected] == [("B1", "reference")]
+    assert result.traced == [] and result.problems == 1 and result.unseen == []
+
+
+def test_a_payment_redirected_to_another_account_and_for_another_amount_is_one_verdict_the_redirect():
+    result = run([bank(1, "ACME CORP", "9000.00", f"INV-1 {REF_A}", other_account=ELSEWHERE)])
+
+    assert [t.bank.id for t in result.redirected] == ["B1"] and result.different == [] and result.problems == 1
+
+
+def test_a_bank_that_prints_no_account_is_traced_and_counted_as_not_checked_to_the_account():
+    result = run([bank(1, "ACME CORP", "900.00", f"INV-1 {REF_A}"), bank(2, "Globex GmbH", "250.00", "INV-2", currency="EUR")])
+
+    assert len(result.traced) == 2 and result.problems == 0
+    assert result.account_unchecked == 2, "'traced' on a reference or a name is not 'checked to the account', and the count says so"
+
+
+def test_a_line_with_no_reference_and_the_right_vendor_and_amount_but_another_account_is_redirected():
+    result = run([bank(1, "Acme Corp", "900.00", "URGENT", other_account=ELSEWHERE)])
+
+    assert [(t.bank.id, t.how) for t in result.redirected] == [("B1", "amount and payee")]
+    assert result.outside == [] and result.traced == [] and result.unseen == []
+
+
+def test_with_two_due_payments_of_one_amount_the_line_is_matched_to_the_one_at_its_account():
+    first = pay("abc123abc123-001", "acme", "900.00", n=1)
+    second = RunPayment(first.run_id, DAY, RunLine(2, "ERP-2", "INV-9", "acme", "Acme", ELSEWHERE, Decimal("900.00"), "USD", "abc123abc123-002"))
+
+    result = run([bank(1, "Acme Corp", "900.00", "pay", other_account=ELSEWHERE)], payments=[first, second], as_of=date(2026, 12, 30))
+
+    assert [(t.payment.line.invoice_number, t.how) for t in result.traced] == [("INV-9", "amount and payee")] and result.redirected == []
+    assert [p.line.invoice_number for p in result.unseen] == ["INV-1"], "the first payment, at the other account, is the one the bank never showed"
+
+
+def test_a_second_line_with_the_reference_of_a_redirected_payment_is_still_paid_twice():
+    result = run([bank(1, "ACME CORP", "900.00", f"INV-1 {REF_A}", other_account=ELSEWHERE), bank(2, "ACME CORP", "900.00", f"INV-1 {REF_A}", other_account=ACCOUNT)])
+
+    assert [t.bank.id for t in result.redirected] == ["B1"] and [t.bank.id for t in result.twice] == ["B2"]

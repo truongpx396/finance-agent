@@ -18,7 +18,7 @@ QuickBooks and Xero already match the easy bank lines and close the month; this 
 | At the run | The bank file is written with only the payments the screen found clean; a held invoice is never in it (`prepare_payment_run`, `rules/payment_run.py`) | Yes |
 | After | The statement must add up to its balances, or it is refused | Yes |
 | After | Bank lines matched to invoices: paid, part-paid, paid twice, or left for a person (`skills/daily-bank-check/`) | Yes |
-| After | Every payment out traced back to an approved run; one made outside it is caught (`trace_payments`, `rules/run_trace.py`) | Yes |
+| After | Every payment out traced back to an approved run and to the account the run asked for; one made outside it, or redirected to another account, is caught (`trace_payments`, `rules/run_trace.py`) | Yes |
 
 ## Parts
 
@@ -41,4 +41,4 @@ where nothing is guessed (192); a hold re-derives its claim and a bank-change ho
 
 - **Scores:** the sample month and made-up year score 1.00. That guards against regressions; it is not accuracy. `make finance-year` on a client's own year is the real test. No customer file has been read.
 - **Model:** only first decisions tested, on a local 7B model (11 of 13, 2026-12-12). The prompt changed on 2026-12-13 and has not been rerun; the hosted `chat` model not at all.
-- **Not built yet:** a payment is traced by the payee's name, not the account it went to; "a second person" is the signed-in person of each conversation, not whoever approves (a tool cannot see the approver); the bank file is SEPA `pain.001` only (no NACHA) and has not been uploaded to a bank; no bank or QuickBooks connection; one client per workspace.
+- **Not built yet:** the account a payment went to is checked only where the bank prints it (a CSV export often does not; the tool counts those); "a second person" is the signed-in person of each conversation, not whoever approves (a tool cannot see the approver); the bank file is SEPA `pain.001` only (no NACHA) and has not been uploaded to a bank; no bank or QuickBooks connection; one client per workspace.

@@ -12,7 +12,7 @@ import difflib
 import re
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
@@ -104,6 +104,7 @@ class BankLine:
     counterparty: str
     direction: Direction = Direction.OUT
     account: str = "main"
+    counterparty_account: str = ""  # the account the money went to or came from, where the bank prints it (normalized); empty when it does not. `account` above is the firm's own.
 
 
 @dataclass(frozen=True)
@@ -535,3 +536,11 @@ def _settle(line: BankLine, inv: Invoice, rule: str, ledger: _Ledger, *, vendor_
         f"{rule}; {line.amount} of the open {remaining} {inv.currency}, {shortfall} still owed{hint}",
         needs_review=True, residual=shortfall,
     )  # fmt: skip
+
+
+def same_bank_line(kept: BankLine, new: BankLine) -> bool:
+    """A line that arrives again is the same line when nothing differs. The counterparty's account is the one thing a later file may add: an older import had none, and one without it
+    says nothing against one with it. Two different accounts on the same line is a conflict."""
+    if kept.counterparty_account and new.counterparty_account and kept.counterparty_account != new.counterparty_account:
+        return False
+    return replace(kept, counterparty_account="") == replace(new, counterparty_account="")
