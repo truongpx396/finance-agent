@@ -8,7 +8,7 @@
 Code computes every figure, a model explains and proposes, and a person approves every write.</p>
 
 [![CI](https://github.com/truongpx396/finance-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/truongpx396/finance-agent/actions/workflows/ci.yml)
-[![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](#-quickstart)
+[![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](#-quickstart-and-demo)
 [![Stack](https://img.shields.io/badge/Stack-LangGraph%20%C2%B7%20LiteLLM%20%C2%B7%20Postgres%20%C2%B7%20FastAPI-1f6feb)](#-the-runtime-underneath)
 [![Isolation](https://img.shields.io/badge/Isolation-multi--tenant-8250df)](#-safety-model)
 [![Writes](https://img.shields.io/badge/Writes-human--in--the--loop%20%2B%20exactly--once-d1242f)](#-safety-model)
@@ -22,59 +22,111 @@ Code computes every figure, a model explains and proposes, and a person approves
 
 * * *
 
-## ▶️ Run the demo
+## 💼 What it does, in plain words
 
-The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo is started by events, not commands: a file dropped in a folder, an email, a person's question, a bank statement. What runs, in what order, and what has and has not been checked is [docs/DEMO.md](docs/DEMO.md).
-
-```bash
-# With no stack and no model (Python 3.13 only): the whole story's logic, through the real use cases.
-pip install -r requirements.txt
-pytest tests/domains/finance/test_the_demo_story.py -q
-python -m scripts.tools.finance_statement --check scenarios/statements/german-mt940.sta   # a statement must foot, or it says how far off it is
-
-# The live demo: the containers do the work (see docs/DEMO.md, "Setup, once").
-make up-app && make front-door-up && make mail-demo-setup
-#   set MAIL_WATCH_*, ENABLED_DOMAINS, SYSTEM_RUN_DOMAINS and FINANCE_PAYER_* in .env first, and `make ingest`: docs/DEMO.md, "Setup, once"
-make finance-demo-files && make finance-demo-accounts && make finance-jobs-up
-#   then drop files in the RustFS console (http://localhost:9001/rustfs/console/), run `make mail-demo SCENARIO=13`, and talk to the agent on the web page.
-```
-
-Ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Give me today's worklist.*
-
-**The demo's data has the problems real files have, and each is dealt with** (the full table is in [docs/DEMO.md](docs/DEMO.md)):
-
-- **Rows that are not bills, and a bill with no number.** The bill export is shaped like a real one (a title above the header, `1.240,00`, a voided bill and a total line among the bills). The reader leaves out what is not a bill and says each row, keeps the bill with no number rather than guessing one, and the team is told the counts.
-- **One bill twice, its number written two ways** (`INV-5001`, `5001`). Compared by their digits they are one bill, and asked whether any bill was entered twice, the agent names the pair.
-- **Sources that disagree.** The email's new account and number against the books' account and phone history: the number to call is the one on file before the email, and a phone changed just before is a critical alert.
-- **Names that differ.** The bank prints `PAYSTREAM`, the books say `PayStream`; the payment nobody asked for is still found.
-
-What the code cannot place is left for a person, with the reason.
-
-## 🎯 Why it is different
-
-- **One check across the vendor's email, the books and the bank.** A "we changed our bank account" email holds that vendor's unpaid invoices until a callback to a number the firm already had is recorded; the payment run is screened against the books; the bank statement shows what was really paid, and to which account. Payment apps see only the payments made through them, and the ERP's AI sees only one company's books.
-- **No made-up numbers.** Plain code computes every figure and verdict. An answer that states a figure no tool returned is sent back ([pattern 180](docs/GRAPH_PATTERNS.md)). What the code cannot place goes to a person.
-- **Nothing moves money on its own.** The agent's only writes are a hold, its release, a recorded callback and a payment run (a bank file in the outbox), each approved by a person and recorded exactly once. It never pays, posts to the ERP, changes where a vendor is paid or contacts a vendor.
-- **It is not a better matcher.** QuickBooks and Xero match the easy lines and close the month. This agent matches bank lines only to find what a control needs after the money left: a payment no approved run asked for, or sent to another account than the run asked for, an invoice paid twice, and the lines no rule could place.
+A bookkeeping firm pays vendor bills for its clients. Money goes wrong in three ways: to the **wrong account** (a fake "we changed our bank details" email), **twice**, or with **no proof** anyone checked. This agent sits in front of the payment and works across what the firm already has: the client's **bills** (an export from QuickBooks or Xero), the **vendor list**, the vendors' **emails** and the **bank statement**.
 
 ```mermaid
 flowchart LR
-  subgraph BEFORE["Before the money leaves"]
-    E["Vendor email:<br/>new bank details"] --> H["Hold the vendor's<br/>unpaid invoices"]
-    H --> C["Callback to a number<br/>on file before the email"]
-    C --> R["Release by a second person,<br/>or the hold stays"]
+  subgraph IN["What the firm already has"]
+    M["Vendor emails<br/>(shared mailbox, read-only)"]
+    V["Vendor list: names, phones,<br/>last-paid accounts"]
+    B["Bills and credit notes<br/>(the ERP's export)"]
+    S["Bank statement<br/>(MT940, camt.053, CSV)"]
   end
-  subgraph RUN["At the payment run"]
-    P["Invoices due, or a batch<br/>from another system"] --> S["Screen against the books<br/>and the open holds"]
-    S --> F["Bank file: clean payments only.<br/>A person uploads it, the client's<br/>signatory approves it in the bank"]
+  subgraph AG["The agent: an event starts it, a person approves every write"]
+    A1["An email says: we changed our bank<br/>playbook mail-vendor-bank-change<br/>+ vendor-change-investigator"]
+    A2["A person asks for a payment run,<br/>or a batch arrives: screen it,<br/>then prepare_payment_run"]
+    A3["A statement lands, and every night<br/>playbook daily-bank-check<br/>+ exception-investigator"]
   end
-  subgraph AFTER["After"]
-    T["Bank statement<br/>(must foot, or refused)"] --> X["Trace each payment out to its run<br/>and the account it asked for"]
-    X --> O["Outside every run, redirected,<br/>paid twice, or left for a person"]
+  K[("Its own ledger, per client<br/>holds, recorded callbacks, payment runs<br/>and the account each asked for,<br/>vendor phone history, rows it could not read<br/>Figures are never stored, code recomputes them")]
+  subgraph OUT["What the firm gets"]
+    O1["A hold on a fake bank change,<br/>lifted only after a recorded call<br/>and a second person"]
+    O2["A bank file of clean payments only<br/>(SEPA or NACHA), uploaded by a person"]
+    O3["A bill entered twice,<br/>an invoice paid twice"]
+    O4["A payment outside every run,<br/>or sent to another account"]
+    O5["The daily worklist, and a critical alert<br/>when a phone changed before the bank details"]
+    O6["An evidence page per hold"]
   end
-  H -. "held invoices stay out" .-> S
-  F --> T
+  M --> A1
+  V --> A1
+  V --> A2
+  B --> A2
+  B --> A3
+  S --> A3
+  A1 <--> K
+  A2 <--> K
+  A3 <--> K
+  A1 --> O1
+  A1 --> O5
+  A2 --> O2
+  A3 --> O3
+  A3 --> O4
+  A3 --> O5
+  K --> O6
 ```
+
+| When | What comes in | What the agent does | What comes out |
+|---|---|---|---|
+| **Any time** | A vendor emails "our bank account has changed" | Holds that vendor's unpaid bills and lists the phone numbers the firm had *before* the email, so a person can call the vendor on one of those | A hold, then a recorded call, then a release by a second person |
+| **Payment day** | The bills and vendor list, and a request: "prepare the payment run for everything due by 15 December" | Leaves out held and already-paid bills, checks each payment against the books and the vendor's last-paid account, and writes the rest as one bank file | A **bank file** (SEPA or NACHA). A person uploads it to the bank and the client's signatory approves it there. Nothing is sent from here |
+| **A day or two later, and every night** | The **bank statement**: what really left the account | Traces each payment out to the run that asked for it and the account it asked for, and matches bank lines to bills | A **worklist**: paid, part-paid, paid twice, paid outside any run, sent to another account, or left for a person |
+| **Whenever asked** | "Show me the record for this hold" | Assembles it from what was recorded | An **evidence page** (or CSV): the email and when it arrived, who phoned which number and what the vendor said, who lifted the hold and why |
+
+Everything arrives as files a person drops in a folder, plus a read-only mailbox. There is no live QuickBooks or bank connection yet.
+
+**What a firm gets**
+
+- **The wrong-account payment is stopped, not only flagged.** Lifting a hold takes a recorded call to a number the firm already had, and a second person.
+- **Payment day is cross-checked by code.** Books, vendor list, open holds and last-paid accounts are checked together, and the bank file holds only the payments that passed.
+- **One daily list for what a bookkeeper watches:** what is on hold and why, what was paid twice, what left the bank that no run asked for, what nobody could place.
+- **Proof for the managing partner or an insurer,** per hold, assembled from the records and not signed.
+
+**Two words that mean different things here.** A **payment run** is one batch of vendor payments paid together. A person asks for it when they pay (weekly is common, the firm decides) and it becomes one bank file. A **run of the agent** is one automatic session started by an event (an email, a statement, the nightly check): it reads and proposes, and pays nothing.
+
+## 🚀 Quickstart and demo
+
+The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo shows the agent's work, not the files, and is started by events (an email, a person's question, a bank statement), not commands. What runs, in what order, and what has and has not been checked is [docs/DEMO.md](docs/DEMO.md).
+
+**1. No services** (Python 3.13): the whole story's logic, through the real use cases.
+
+```bash
+pip install -r requirements.txt
+pytest tests/domains/finance/test_the_demo_story.py -q     # the demo's story, hermetic
+python -m scripts.tools.finance_sample                     # the seeded month: the data-quality report, every decision, the score
+python -m scripts.tools.finance_statement --check scenarios/statements/german-mt940.sta   # a statement must foot, or it says how far off it is
+```
+
+**2. The live demo** (Docker with Compose, a native [Ollama](https://ollama.com) that the gateway reaches at `host.docker.internal:11434`, Node 22 for the web client). The dev chat model is hosted (a Google AI Studio key in `.env`; `CHAT_MODEL=chat-backup` runs a local one). The containers do the work:
+
+```bash
+cp .env.example .env     # then the keys it asks for, and MAIL_WATCH_*, ENABLED_DOMAINS, SYSTEM_RUN_DOMAINS, FINANCE_PAYER_* (docs/DEMO.md, "Setup, once")
+make up-app && make front-door-up && make mail-demo-setup
+make ingest                                                # the firm's own documents the agent searches
+make finance-demo-files && make finance-demo-accounts && make finance-jobs-up
+```
+
+Then drop the files in the RustFS console (http://localhost:9001/rustfs/console/), run `make mail-demo SCENARIO=13`, and talk to the agent on the web page. Ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Did we enter any bill twice?* · *Give me today's worklist.* The demo's files carry the problems in [the data section](#-the-data-its-problems-and-how-they-are-handled) below. Behind the front door, `STAFF_ROLES` decides who may open a team assistant such as this one ([.env.example](.env.example)).
+
+**3. Your own files, or running from source.** `make up` also adds the `fin_*` tables to an existing database (`make appdata-migrate` does only that). Without the app's containers: `AGENT_WORKER_DOMAINS=finance make agent-worker`, then `make web-build && make serve` (http://localhost:8000) or `AGENT_DOMAIN=finance make chat`.
+
+| Command | What it does |
+|---|---|
+| `make finance-load TENANT=ecorp` | Adds the seeded month to that tenant's ledger, deleting nothing (`ARGS=--replace` swaps it) |
+| `make finance-invoices ARGS="--check --invoices bills.csv --currency USD --format us"` | Says what the ERP's bills hold, with no database. Drop `--check`, add `--tenant ecorp` to load them (`--vendors` adds the vendor list) |
+| `make finance-statement ARGS="--check nov.sta"` | Says whether a bank statement foots; stores nothing. Drop `--check`, add `--tenant ecorp` to import it |
+| `make finance-screen ARGS="--tenant ecorp check batch.csv"` | Screens a payment file (CSV or pain.001) before it goes to the bank; writes nothing, exit 1 when not safe |
+| `make finance-batch ARGS="batch.csv --by maya --dry-run"` | The same, for the team: keeps the batch, tells Slack and the web client, starts the screening run (drop `--dry-run`) |
+| `make finance-check ARGS=--dry-run` | What the daily bank check would start (needs the mail watcher's service account, and `SYSTEM_RUN_DOMAINS` naming finance) |
+| `make finance-export ARGS="holds --tenant ecorp"` | The open holds as CSV, for a payables system that is not this one |
+| `make finance-year ARGS=--synthetic` | The one-year accuracy test on a made-up year. On your own: `ARGS="--statements *.sta *.xml --invoices inv.csv --vendors v.csv --answers a.csv"` |
+
+## 🎯 Why it is different
+
+- **One check across the vendor's email, the books and the bank.** Payment apps see only the payments made through them, and the ERP's AI sees only one company's books.
+- **No made-up numbers.** Plain code computes every figure and verdict. An answer that states a figure no tool returned is sent back ([pattern 180](docs/GRAPH_PATTERNS.md)). What the code cannot place goes to a person.
+- **Nothing moves money on its own.** The agent's only writes are a hold, its release, a recorded callback and a payment run (a bank file in the outbox), each approved by a person and recorded exactly once. It never pays, posts to the ERP, changes where a vendor is paid or contacts a vendor.
+- **It is not a better matcher.** QuickBooks and Xero match the easy lines and close the month. This agent matches bank lines only to find what a control needs after the money left: a payment no approved run asked for, or sent to another account than the run asked for, an invoice paid twice, and the lines no rule could place.
 
 ## 📋 Status
 
@@ -89,6 +141,9 @@ What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). T
 ## 🔍 Where a number comes from, and when a hold may lift
 
 The two things a reviewer asks first. **A figure is a tool's result, never the model's**, and **a hold is lifted by rule, not by someone saying so**.
+
+<details>
+<summary><b>Where a number comes from:</b> one turn, step by step</summary>
 
 ```mermaid
 sequenceDiagram
@@ -111,6 +166,11 @@ sequenceDiagram
   Note over Model,Tool: A read-only question (trace_payments, list_exceptions) skips the gate
 ```
 
+</details>
+
+<details>
+<summary><b>When a hold may lift:</b> the four checks a release must pass</summary>
+
 ```mermaid
 flowchart TD
   A["Someone asks to lift a hold<br/>for changed bank details"] --> B{"A callback recorded<br/>for this email?"}
@@ -124,28 +184,32 @@ flowchart TD
   E -- yes --> OK["An approver confirms and the release<br/>is recorded with who and why"]
 ```
 
-## 🧮 How a bank line is decided
+</details>
 
-This is the matching the *after* check stands on, not the product: it is how the daily check knows a payment was made twice, came short, or cannot be placed. `reconcile` pairs each bank line with an invoice by an invoice number in the memo (`INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice), a vendor name from a table a person can
-read and correct, and an exact amount. Every decision carries the sentence that justifies it, and anything it cannot settle is left for a person.
+## 📊 The data, its problems, and how they are handled
 
-| Outcome | Meaning |
-|---|---|
-| `matched` | Number and amount agree, for one invoice or for several the memo names whose open amounts add up to the payment exactly. Flagged for review when the payer's name was only *close* to one in the vendor table |
-| `partial` | Less than the open amount: the rest is still owed. The reason is a hint for a person to confirm, never a settlement: the shortfall equals a credit note of the vendor's, or is 1, 2, 3 or 5% of the invoice (an early-payment discount) |
-| `duplicate` | A second payment of an invoice already settled, or one of the same amount to a vendor within 14 days with no invoice number ("possibly a second payment of it") |
-| `unmatched` | No rule could place it: a transfer for several invoices that does not add up (the reason gives the difference), two open invoices of one amount, an overpayment, a payer other than the invoice's vendor, an unknown payer |
+The agent reads files and emails that a bank, an ERP or a stranger wrote, so they arrive with the problems real files have. Code handles each the same way every time, and what no rule can settle is left for a person with the reason: nothing is repaired or guessed. What is kept, and for how long: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
 
-The seeded month (`python -m scripts.tools.finance_sample`) plants the problems real statements have: two date and number formats, one vendor spelled several ways, a memo the bank cut short, a bill entered twice and one paid twice, a payment 2% short, a memo naming another vendor's invoice. Unreadable rows are left out and counted, never repaired.
+| Data, and where from | The real problem | What happens |
+|---|---|---|
+| **Bills and credit notes** (the ERP's CSV export, dropped in a folder) | Not a clean list: a title above the header, `1.240,00` and `dd.mm.yyyy`, a voided bill, a payment and a total line among the bills | Columns found by name, in the format set once per client. What is not a bill is left out, and each row is said |
+| Bills | **Missing value:** a bill with no number | Kept, not guessed, and counted in the team's notice: only its amount can place it |
+| Bills | **Duplicate:** one bill entered twice, its number written two ways (`INV-5001`, `5001`) | Compared by their digits they are one bill: the agent names the pair and proposes holding the later copy. A file that spells one vendor two ways is refused, for a person to fix |
+| **Bank statements** (MT940, camt.053, CSV) | A file that does not add up, a row that cannot be read, a CSV with one signed amount column | Must foot (opening + lines = closing, to the cent) or is refused whole, with how far off and which way. Unreadable rows are listed with the reason. The sign is never guessed |
+| Bank lines against what was paid | **Duplicate:** an invoice paid twice. **Names differ:** the bank prints `PAYSTREAM`, the books say `PayStream` | Every payment out is traced to the run and the account that asked for it: outside every run, sent to another account, paid twice, or not yet seen. The payment nobody asked for is still found |
+| **Vendor emails** (a shared mailbox, read-only) | A lookalike sender, failed authentication, a "new bank details" email that may be fake | Flagged by code before any model reads it. The text is data, never an instruction, and a hold must cite an email that exists |
+| **Sources that disagree:** the email's new account and phone against the books' history | Which number is safe to call? | The one on file before the email. A number that replaced another within 30 days before it is never offered, and one added after the first load waits 7 days. A phone changed just before the bank details is a critical alert |
+| **Payment batches** (from another system) | A held or already-paid invoice, an unknown payee, a bad IBAN, a changed account | Screened line by line. A batch that is not safe starts a screening run that says why, per line |
 
-### What the score does and does not show
+**Placing a bank line on a bill**, for the daily check, is plain code as well: an invoice number in the memo (`INV-0042`, `0042`, `42` and `PMT ACME INV 42` are one invoice), a vendor name from a table a person can read and correct, and an exact amount. Every decision carries the sentence that justifies it: `matched`, `partial` (the rest is still owed), `duplicate` (a second payment of an invoice already settled), or `unmatched`, which is left for a person. The rules and their reasons are in [reconciliation.py](app/domains/finance/rules/reconciliation.py).
 
-The seeded month scores 1.00 on every outcome. **That is a regression guard, not an accuracy claim:** the same person wrote the data and the rules. A pilot measures accuracy: `make finance-year` on a client's own year, scored against the bookkeeper's answers.
+The seeded month (`python -m scripts.tools.finance_sample`) plants the problems real statements have (two date and number formats, a vendor spelled several ways, a memo the bank cut short, a bill entered twice, one paid twice, a payment 2% short) and scores 1.00 on every outcome. **That is a regression guard, not an accuracy claim:** the same person wrote the data and the rules. A pilot measures accuracy with `make finance-year` on a client's own year, scored against the bookkeeper's answers.
 
-## 🛠️ The tools
+## 🛠️ The tools, playbooks and investigators
 
-The tools below are `read_only`, tenant-scoped, take a period, a vendor, an invoice or a batch id (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo,
-the reason a row was refused) is returned inside the untrusted frame.
+The agent has three kinds of parts. **Tools** are plain code that reads the ledger, or writes it after a person approves. **Playbooks** (skills, loaded with `skill_search` and `use_skill`) are instructions it follows when an event or a question matches. **Investigators** (subagents, started with `run_subagent`) look into one thing in their own context with read-only tools and report what those tools returned; their figures pass the same number check as the agent's own.
+
+**Tools.** The reads below are `read_only`, tenant-scoped, take a period, a vendor, an invoice or a batch id (never a query), and end with a `Source:` line naming the tables, the period and the row counts. Text a payer or a bank wrote (a name, a memo, the reason a row was refused) is returned inside the untrusted frame.
 
 | Tool | Answers |
 |---|---|
@@ -156,43 +220,24 @@ the reason a row was refused) is returned inside the untrusted frame.
 | `screen_payment_batch(batch_id)` | A payment batch a person submitted, checked line by line against the books: a held or already-paid invoice, an unknown payee, an account that is not the one last paid; says whether the batch is safe to send |
 | `trace_payments(start, end)` | Each payment out of the bank against the approved payment runs: traced, outside every run, sent to another account than the run asked for, paid twice, or not yet seen |
 | `get_hold_evidence(invoice_id)` | One invoice's holds as an evidence record: the email and when it arrived, the number called, who called and what the vendor said, who released the hold and why |
+| `list_pending_actions()` | The holds already recorded and still waiting for the payment run |
 
-The writes are `hold_payment`, `release_hold`, `record_callback` and `prepare_payment_run`; each waits for a person's approval.
+The writes are `hold_payment`, `release_hold`, `record_callback` and `prepare_payment_run`; each waits for a person's approval. Around them: `read_mail` and `count_similar_mail` (a vendor's email and the checks recorded on it), `search_docs` (the firm's own documents), `web_search` and `read_vendor_page` (outward, each waits for a person) and `ask_clarification`.
 
-Playbooks: [daily-bank-check](app/domains/finance/skills/daily-bank-check/SKILL.md) (the worklist, nightly or when asked), [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) (explains a batch that is not safe), [mail-vendor-bank-change](app/domains/finance/skills/mail-vendor-bank-change/SKILL.md) (holds a vendor's invoices after a bank-change email).
+**Playbooks** (`app/domains/finance/skills/`):
 
-## 🚀 Quickstart
+| Playbook | Starts when | What it does |
+|---|---|---|
+| [mail-vendor-bank-change](app/domains/finance/skills/mail-vendor-bank-change/SKILL.md) | A vendor's email asks to be paid somewhere else | Proposes holding the vendor's unsettled invoices and names the email and the numbers on file before it. It never changes where a vendor is paid |
+| [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) | A payment batch has been screened | Explains each line that is not clean and what it needs. It never changes a verdict |
+| [daily-bank-check](app/domains/finance/skills/daily-bank-check/SKILL.md) | A statement lands, every night, or "give me the worklist" | Traces payments to runs, places bank lines on bills, finds payments made twice and bills entered twice, proposes holds, and ends with what needs a person |
 
-**No services needed** (Python 3.13):
+**Investigators** (`app/domains/finance/subagents/`):
 
-```bash
-pip install -r requirements.txt
-python -m scripts.tools.finance_sample              # the data-quality report, the decisions and the score
-pytest tests/domains/finance/rules/test_reconciliation.py tests/domains/finance tests/scripts/tools/test_finance_sample.py
-```
-
-**The agent itself** needs the stack: Docker with Compose, a native [Ollama](https://ollama.com) (the gateway reaches it at `host.docker.internal:11434`), and for the web page Node 22.
-The dev chat model is hosted (a Google AI Studio key in `.env`; `CHAT_MODEL=chat-backup` runs a local model instead).
-
-```bash
-cp .env.example .env                                # then the keys it asks for
-make up                                             # Postgres, Redis, Qdrant, LiteLLM, Langfuse, ...
-# `make up` also adds the fin_* tables to a database that already existed; `make appdata-migrate` does only that
-make finance-load TENANT=ecorp                      # adds the seeded month to that tenant's ledger, deleting nothing (ARGS=--replace swaps it)
-make finance-export ARGS="holds --tenant ecorp"      # the open holds as CSV, for a payables system that does not read this ledger (a payment run here already skips held invoices)
-make finance-screen ARGS="--tenant ecorp check batch.csv"  # screen a payment file (CSV or pain.001) before it goes to the bank: writes nothing, exit 1 when it is not safe
-make finance-invoices ARGS="--check --invoices bills.csv --currency USD --format us"   # read the ERP's invoices (one row per bill) and say what they hold: no database (drop --check and add --tenant ecorp to load them; --vendors adds the vendor list)
-make finance-statement ARGS="--check nov.sta"      # read a bank statement file (MT940, camt.053, CSV) and say whether it foots: no database, nothing stored (drop --check and add --tenant ecorp to import it)
-make finance-year ARGS=--synthetic                  # the one-year test on a made-up year; on your own: ARGS="--statements *.sta *.xml --invoices inv.csv --vendors v.csv --answers a.csv"
-make finance-batch ARGS="batch.csv --by maya --dry-run"  # the same, for the team: keeps it, tells Slack and the web client, starts the screening run (drop --dry-run)
-make finance-check ARGS=--dry-run                   # what the daily bank check would start (needs the mail watcher's service account and SYSTEM_RUN_DOMAINS to name finance)
-AGENT_WORKER_DOMAINS=finance make agent-worker      # keep running; a second terminal for the rest
-make web-build && make serve                        # the web page and API at http://localhost:8000; pick the finance agent
-# or the terminal:  AGENT_DOMAIN=finance make chat
-```
-
-Then ask, for example: *Where do we stand this month?* · *Did we pay anyone twice in November?* · *Give me today's worklist.*
-Behind the front door, `STAFF_ROLES` decides who may open a team assistant such as this one ([.env.example](.env.example)).
+| Investigator | Looks into | Reports |
+|---|---|---|
+| [vendor-change-investigator](app/domains/finance/subagents/vendor-change-investigator/AGENT.md) | One bank-change email | How its checks and sender compare with the vendor's other mail, and what the firm's documents require before a change is accepted |
+| [exception-investigator](app/domains/finance/subagents/exception-investigator/AGENT.md) | One bank line no rule could place | The line, the vendor's open invoices, and anything in the firm's documents that might explain it: a hint for a person, never a settlement |
 
 ## 🔒 Safety model
 
