@@ -12,18 +12,19 @@ The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [F
 | 2 min | A bank-change email arrives. A run starts on its own, the three invoices are held, the callback numbers are the ones on file before | 2 |
 | 2 min | *Prepare the payment run for everything due by 15 December.* The held invoices are left out, each with its reason | 3 |
 | 2 min | *I phoned PayStream...* then *Release the hold on B-5001*: refused, and why. *Show me the evidence record.* | 4, 4b |
-| 2 min | The bank statement lands with a payment nobody asked for, and one to the wrong account | 5, 5b |
+| 2 min | The bank statement lands with a payment nobody asked for, and one to the wrong account. Ask which bill was entered twice | 5, 5b |
 
 ## The data's real problems, and what the agent does
 
 | In the data | What the agent does | Event |
 |---|---|---|
-| One bill entered twice, its number written two ways (`INV-5001`, `5001`) | Reads them as one invoice, holds both with the vendor's others | 1, 3 |
+| One bill entered twice, its number written two ways (`INV-5001`, `5001`) | Compared by their digits they are one bill. The run holds both with the vendor's others (3), and once a statement is in, *Did we enter any bill twice?* names the pair (5). Before a statement there is no period to report on, and the tool says so | 1, 3, 5 |
 | Two sources disagree on whom to call: the email's number, the books' number, and a phone changed just before | Alerts as critical, never offers the new number, and a hold lifts only after a call to the number on file before | 1b, 2, 4 |
 | A lookalike sender that failed authentication | Held back before any model reads it | 2 |
 | A payment made by hand around the run | Found as outside every run; a critical notice by count | 5 |
 | The right name and amount, the wrong account | Found as redirected, which a name match cannot see | 5b |
 | A statement that does not add up | Refused whole with how far off it is. Tested, not in the live script | `pytest`, `make finance-statement ARGS="--check"` |
+| Missing and inconsistent values in a real export: a bill with no number, US dates, `1,250.00`, `(250.00)`, a voided bill, a payment and a total line among the bills | Read, or left out with the row and the reason, never repaired or guessed. **The demo's own files are clean** apart from the first row; this one is shown on request ("When they ask about messy data") |  |
 
 ## What has been checked, and what has not
 
@@ -110,6 +111,13 @@ Money out between 2026-12-15 and 2026-12-15: 3 line(s). Traced to a payment run:
 
 The hold stopped the run, and the control still saw the payment someone made around it.
 
+Then ask: *Did we enter any bill twice?* (`find_duplicate_payments`, a read). It names the data problem from step 1, written two ways:
+
+```text
+Invoices entered twice in the ERP (whole ledger, not only the period): 1.
+- INV-5001 (B-5001), 5001 (B-5003): PayStream, 1,240.00 EUR
+```
+
 **5b. The same payment, sent to the wrong account.** The name and the amount are the run's; only the account differs, which is what a name match cannot see. The made-up bank prints each payee's account, and `--redirect` sends one payment elsewhere:
 
 ```bash
@@ -122,6 +130,27 @@ Paid to another account than the run asked for: 1. ...
 ```
 
 The same `critical` notice goes out, by count, and the accounts are in the note beside the file.
+
+## When they ask about messy data
+
+The demo's own files are clean on purpose, so the story is readable. The reader is run on a file shaped like a real export, `scenarios/ledger/bills-us.csv` (a title above the header, US dates, thousands separators, a bill with no number, the same bill twice, a voided bill, a payment and a total among the bills). It stores nothing:
+
+```bash
+make finance-invoices ARGS="--check --invoices scenarios/ledger/bills-us.csv --currency USD --format us"
+```
+
+```text
+bills-us.csv: 4 invoice(s), 1 credit note(s), 2 vendor(s), 1 row(s) not read, 3 left out
+  invoices add up to 15880.50 USD (credit notes not taken off): compare with the ERP's own report
+  could not read row 12: amount '-75.00' is negative on a bill: a credit is one only when its type says credit note (a sign never decides)
+  left out row 9: status 'Voided': not a live bill
+  left out row 10: type 'Bill Payment' is not a bill or a credit
+  left out row 13: a total line
+  note: no currency column: every amount is read as USD
+  note: 1 bill(s) have no number: a bank's memo cannot name them, only their amount can place them
+```
+
+This is code, not the model: the reader decides and says why, and what it cannot read goes to a person. No QuickBooks or Xero export has been read; the shapes come from files other people published (pattern 192).
 
 ## Observe it
 
