@@ -60,6 +60,23 @@ async def test_the_files_load_into_the_books_the_way_the_demo_says(story):
     assert [(g[0].id, g[1].id) for g in find_duplicate_invoices(invoices)] == [("B-5001", "B-5003")], "PayStream's first bill was entered twice (`INV-5001` and `5001`)"
 
 
+async def test_once_a_statement_is_in_the_duplicates_tool_names_the_bill_entered_twice_whatever_way_its_number_is_written(story, outbox):
+    """The live script's data problem is `INV-5001` and `5001`: one bill written two ways. The tool says so from the first statement on; before one, no period exists and it says that (pattern 187)."""
+    from app.domains.finance.tools import find_duplicate_payments
+    from tests.domains.finance.conftest import CONFIG
+
+    before = await find_duplicate_payments.ainvoke({}, config=CONFIG)
+    await hold_paystream()
+    prepared = await usecases.prepare_run(T, "controller", [], date(2026, 12, 15), now=RUN_DAY)
+    await usecases.import_statement_file(T, "dec15.sta", demo.bank_statement(demo.payments_of_run(outbox.objects[prepared.file_key]), day=date(2026, 12, 15)).encode())
+
+    out = await find_duplicate_payments.ainvoke({"start": "2026-12-01", "end": "2026-12-15"}, config=CONFIG)
+
+    assert before == "The ledger holds no bank lines for this tenant yet, so there is no period to report on."
+    assert "Invoices entered twice in the ERP (whole ledger, not only the period): 1." in out
+    assert "INV-5001 (B-5001), 5001 (B-5003): PayStream, 1,240.00 EUR" in out, out
+
+
 async def test_the_forged_email_holds_paystreams_invoices_and_the_run_leaves_them_out_while_paying_the_others(story):
     held = await hold_paystream()
 
