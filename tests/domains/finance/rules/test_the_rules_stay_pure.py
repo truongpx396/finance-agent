@@ -36,9 +36,9 @@ def impure_imports(source: str) -> set[str]:
     return found
 
 
-def test_the_package_holds_the_nine_rule_modules():
+def test_the_package_holds_the_ten_rule_modules():
     assert sorted(p.stem for p in RULES.glob("*.py")) == [
-        "__init__", "callback", "ledger_files", "payment_files", "payment_run", "payment_screen", "reconciliation", "run_trace", "statement_files", "statements",
+        "__init__", "callback", "ledger_files", "nacha", "payment_files", "payment_run", "payment_screen", "reconciliation", "run_trace", "statement_files", "statements",
     ]
 
 

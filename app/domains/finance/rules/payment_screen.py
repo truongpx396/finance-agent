@@ -133,6 +133,29 @@ def iban_checksum_fails(account: str) -> bool:
     return int(digits) % 97 != 1
 
 
+_US_ACCOUNT = re.compile(r"(\d{9}):([0-9A-Z]{1,17})")  # `ROUTING:ACCOUNT`, how a US account is written wherever this module takes one (the colon says which part is which; a hyphen is dropped by `normalize_account`)
+
+
+def aba_routing_ok(routing: str) -> bool:
+    """A US routing number's check digit (the ABA weights 3, 7, 1): nine digits whose weighted sum is a multiple of ten."""
+    if not re.fullmatch(r"\d{9}", routing):
+        return False
+    d = [int(c) for c in routing]
+    return (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8])) % 10 == 0
+
+
+def us_account(account: str) -> tuple[str, str] | None:
+    """`(routing number, account number)` for a `ROUTING:ACCOUNT` whose routing number's check digit holds, else None."""
+    match = _US_ACCOUNT.fullmatch(normalize_account(account))
+    return (match[1], match[2]) if match and aba_routing_ok(match[1]) else None
+
+
+def aba_checksum_fails(account: str) -> bool:
+    """True for something shaped like `ROUTING:ACCOUNT` whose routing number fails its check digit: a typed or altered digit (the same judgement `iban_checksum_fails` makes). Any other kind of account is not judged."""
+    match = _US_ACCOUNT.fullmatch(normalize_account(account))
+    return match is not None and not aba_routing_ok(match[1])
+
+
 def batch_digest(lines: Sequence[BatchLine]) -> str:
     """Twelve hex characters of what the batch asks the bank to do (payee, account, amount, currency, reference, in order). The verdict names it, so it covers that batch and no other."""
     canonical = "\n".join(
@@ -189,6 +212,8 @@ def screen_batch(
         vendor = resolved[0] if resolved else None
         if iban_checksum_fails(line.account):
             findings.append((Finding.BAD_ACCOUNT, f"{normalize_account(line.account)} is shaped like an IBAN but its check digits are wrong: a digit was mistyped or changed"))
+        if aba_checksum_fails(line.account):
+            findings.append((Finding.BAD_ACCOUNT, f"{normalize_account(line.account)} is shaped like a US routing number and account, but the routing number's check digit is wrong: a digit was mistyped or changed"))
         if resolved is None:
             findings.append((Finding.UNKNOWN_PAYEE, f"{line.payee!r} is not a vendor in the books"))
         elif resolved[1] != "alias":

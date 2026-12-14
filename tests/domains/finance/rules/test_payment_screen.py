@@ -10,10 +10,12 @@ from app.domains.finance.rules.payment_screen import (
     Hold,
     KnownAccount,
     Status,
+    aba_checksum_fails,
     batch_digest,
     iban_checksum_fails,
     normalize_account,
     screen_batch,
+    us_account,
 )
 from app.domains.finance.rules.reconciliation import Invoice, VendorDirectory
 
@@ -144,6 +146,33 @@ def test_a_mistyped_iban_is_blocked_even_before_it_is_compared_with_the_account_
     verdict = screen(line(account="DE89 3704 0044 0532 0130 01"))
 
     assert Finding.BAD_ACCOUNT in findings(verdict) and Finding.ACCOUNT_CHANGED in findings(verdict)
+
+
+@pytest.mark.parametrize(
+    ("account", "read", "fails"),
+    [
+        ("011401533:000123456789", ("011401533", "000123456789"), False),
+        ("011 401 533 : 0001-2345-6789", ("011401533", "000123456789"), False),  # spaces and hyphens a person adds for reading are not part of it
+        ("011401534:000123456789", None, True),  # a digit of the routing number changed
+        ("011401533", None, False),  # no colon: not said to be a US account
+        ("011401533:", None, False),
+        ("DE89370400440532013000", None, False),
+        ("", None, False),
+    ],
+)
+def test_a_us_account_is_a_routing_number_whose_check_digit_holds_and_an_account_and_a_mistyped_one_is_caught(account, read, fails):
+    assert us_account(account) == read
+    assert aba_checksum_fails(account) is fails
+
+
+def test_a_mistyped_routing_number_is_blocked_like_a_mistyped_iban():
+    known = {"acme": [KnownAccount("011401534:000123456789", DAY, None)]}  # on file as typed, so only the check digit can stop it
+
+    verdict = screen(line(account="011401534:000123456789"), accounts=known)
+
+    assert Finding.BAD_ACCOUNT in findings(verdict) and not verdict.safe
+    assert "routing number's check digit" in " ".join(text for _, text in verdict.lines[0].findings)
+    assert screen(line(account="011401533:000123456789"), accounts={"acme": [KnownAccount("011401533:000123456789", DAY, None)]}).safe
 
 
 def test_the_same_invoice_twice_in_one_batch_is_blocked_on_the_second_line():

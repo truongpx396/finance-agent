@@ -9,15 +9,17 @@ did not is left out with the sentence that says why, and nothing in the file is 
 account set up is left out and said.
 
 The file is ISO 20022 `pain.001.001.03`, a credit transfer initiation: what a SEPA bank takes, and what the batch reader (`payment_files.py`) already reads, so a file written here reads back as the same lines.
-It pays nothing: a person uploads it and the client's signatory approves it in the bank.
+When an operator has set a US ACH origin (`FINANCE_ACH_ORIGIN`) a run of US dollar payments is a NACHA file instead (`nacha.py`, pattern 201). It pays nothing: a person uploads it and the client's signatory approves
+it in the bank.
 """
 import hashlib
 import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from typing import Literal
 
 from app.domains.finance.rules.payment_screen import (
     BatchLine,
@@ -27,6 +29,7 @@ from app.domains.finance.rules.payment_screen import (
     Status,
     iban_checksum_fails,
     normalize_account,
+    us_account,
 )
 from app.domains.finance.rules.reconciliation import (
     CURRENCY_EXPONENT,
@@ -37,6 +40,8 @@ from app.domains.finance.rules.reconciliation import (
 NAMESPACE = "urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"
 MAX_LINES = 200  # a run for a person to look at; a larger one is a different job
 _TEXT_MAX = 70  # what pain.001.001.03 allows in a name or a remittance line
+ACH_MAX = Decimal("99999999.99")  # what the ten-digit amount field of a NACHA entry holds
+FileFormat = Literal["pain.001", "nacha"]
 
 
 @dataclass(frozen=True)
@@ -123,15 +128,37 @@ def current_account(known: Sequence[KnownAccount]) -> KnownAccount | None:
     return max(known, key=lambda k: max(d for d in (k.last_paid, k.verified_on, date.min) if d is not None))
 
 
+def choose_format(chosen: Sequence[Invoice], owed: Mapping[str, tuple[str, Decimal]], *, ach: bool) -> tuple[FileFormat, list[Invoice], list[LeftOut]]:
+    """The file's format, and the invoices that fit it. With an ACH origin set, a run that has any US dollar payment is a NACHA file, which holds US dollars only: the others are left out with the reason and are
+    prepared in a run of their own. Without one, or with no US dollar payment, it is `pain.001` and nothing is left out."""
+    if not ach or not any(inv.currency == "USD" for inv in chosen):
+        return "pain.001", list(chosen), []
+    kept = [inv for inv in chosen if inv.currency == "USD"]
+    left = [
+        LeftOut(inv.id, inv.number, inv.vendor, owed.get(inv.id, ("open", inv.amount))[1], inv.currency, f"this run is a NACHA file, which holds US dollars only: prepare the {inv.currency} payments in their own run")
+        for inv in chosen
+        if inv.currency != "USD"
+    ]
+    return "nacha", kept, left
+
+
+def next_banking_day(day: date) -> date:
+    """`day`, or the Monday after a weekend. A federal holiday is not known here: the bank moves such a day itself."""
+    return day + timedelta(days=(7 - day.weekday()) % 7 if day.weekday() >= 5 else 0)
+
+
 def lines_to_screen(
     chosen: Sequence[Invoice],
     owed: Mapping[str, tuple[str, Decimal]],
     accounts: Mapping[str, Sequence[KnownAccount]],
     payees: Mapping[str, str],
-    payers: Mapping[str, PayerAccount],
+    payable: Collection[str],
+    *,
+    ach: bool = False,
 ) -> tuple[list[BatchLine], dict[int, Invoice], list[LeftOut]]:
     """One payment per invoice, at what is still owed, to the vendor's account on file, ready for the screen; with the invoice each line is for, by the line's position (two vendors may use one
-    invoice number). An invoice that cannot even become a line (no account on file, no paying account for its currency) is left out here with the reason."""
+    invoice number). An invoice that cannot even become a line (no account on file, no paying account for its currency, and for a NACHA file an account that is not `ROUTING:ACCOUNT` with a routing number
+    whose check digit holds, or an amount the file cannot carry) is left out here with the reason. `payable` is the currencies a paying account is set up for."""
     lines: list[BatchLine] = []
     for_line: dict[int, Invoice] = {}
     left: list[LeftOut] = []
@@ -140,8 +167,12 @@ def lines_to_screen(
         account = current_account(accounts.get(inv.vendor, ()))
         if account is None:
             left.append(LeftOut(inv.id, inv.number, inv.vendor, still, inv.currency, f"no account of {inv.vendor} is on file: a person confirms one with the vendor by phone first"))
-        elif inv.currency not in payers:
+        elif inv.currency not in payable:
             left.append(LeftOut(inv.id, inv.number, inv.vendor, still, inv.currency, f"no paying account is set up for {inv.currency} (FINANCE_PAYER_ACCOUNTS)"))
+        elif ach and inv.currency == "USD" and us_account(account.account) is None:
+            left.append(LeftOut(inv.id, inv.number, inv.vendor, still, inv.currency, f"the account of {inv.vendor} on file is not a US routing number and account (ROUTING:ACCOUNT, with a routing number whose check digit holds), so a NACHA file cannot pay it"))
+        elif ach and inv.currency == "USD" and still > ACH_MAX:
+            left.append(LeftOut(inv.id, inv.number, inv.vendor, still, inv.currency, f"{still} is more than one NACHA entry holds ({ACH_MAX})"))
         else:
             lines.append(BatchLine(len(lines) + 1, payees.get(inv.vendor, inv.vendor), account.account, still, inv.currency, inv.number, inv.number, inv.id))
             for_line[len(lines)] = inv

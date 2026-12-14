@@ -217,7 +217,7 @@ async def _prepare_payment_run_impl(invoice_ids: list[str] | None, due_by: str |
     pays = ", ".join(money(amount, currency) for currency, amount in out.totals.items())
     said = "Already prepared" if out.status == "already_prepared" else "Prepared"
     return (
-        f"{said} payment run {out.run_id}: {len(out.lines)} payment(s), {pays}, asking the bank to execute on {out.execute_on}. The file is {out.file_key} in the drop folder's outbox: a person uploads it in the "
+        f"{said} payment run {out.run_id}: {len(out.lines)} payment(s), {pays}, asking the bank to execute on {out.execute_on}. The file is {out.file_key} ({'a NACHA file for US ACH' if out.file_format == 'nacha' else 'a SEPA pain.001 file'}) in the drop folder's outbox: a person uploads it in the "
         f"bank's portal and the client's authorised signatory approves it there. It holds only payments the screen found clean; a held invoice is never in it.{left_text}\nNothing was paid, posted or sent."
     )
 

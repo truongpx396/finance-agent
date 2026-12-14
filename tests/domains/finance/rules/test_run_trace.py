@@ -5,6 +5,8 @@ someone pays a vendor by hand, and a payment never shows."""
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from app.domains.finance.rules.payment_run import RunLine
 from app.domains.finance.rules.reconciliation import (
     BankLine,
@@ -140,6 +142,29 @@ def test_with_two_due_payments_of_one_amount_the_line_is_matched_to_the_one_at_i
 
     assert [(t.payment.line.invoice_number, t.how) for t in result.traced] == [("INV-9", "amount and payee")] and result.redirected == []
     assert [p.line.invoice_number for p in result.unseen] == ["INV-1"], "the first payment, at the other account, is the one the bank never showed"
+
+
+@pytest.mark.parametrize(
+    "memo",
+    [
+        f"INV-1 {REF_A}",  # SEPA: the hyphen
+        f"INV-1 {REF_A.upper()}",  # a bank that prints capitals
+        "IND ID: ABC123ABC123001 CO NAME: NORTHBRIDGE",  # a NACHA entry's own 15-character identification
+        "abc123abc123001",
+        f"ACH CREDIT INV-1 {REF_A.replace('-', '')} ref",
+    ],
+)
+def test_the_reference_is_found_however_the_bank_writes_it_with_the_hyphen_or_without_in_capitals_or_not(memo):
+    result = run([bank(1, "ACME CORP", "900.00", memo)])
+
+    assert [(t.bank.id, t.how) for t in result.traced] == [("B1", "reference")] and result.problems == 0
+
+
+def test_a_string_that_only_looks_like_a_reference_is_not_taken_for_one():
+    result = run([bank(1, "ACME CORP", "900.00", "ref 000000000000-999 and ffffffffffff777"), bank(2, "ACME CORP", "50.00", "ref 000000000000-999")])
+
+    assert [(t.bank.id, t.how) for t in result.traced] == [("B1", "amount and payee")], "no run has that reference: the line is matched on the vendor and the amount, as any line without one is"
+    assert [ln.id for ln in result.outside] == ["B2"]
 
 
 def test_a_second_line_with_the_reference_of_a_redirected_payment_is_still_paid_twice():

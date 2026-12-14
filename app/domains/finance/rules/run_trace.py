@@ -26,7 +26,7 @@ from app.domains.finance.rules.reconciliation import (
     VendorDirectory,
 )
 
-REFERENCE = re.compile(r"\b[0-9a-f]{12}-\d{3}\b")
+REFERENCE = re.compile(r"\b([0-9a-f]{12})-?(\d{3})\b", re.IGNORECASE)  # the SEPA text keeps the hyphen; a NACHA entry's own 15-character identification (and a bank's capitals) does not
 UNSEEN_GRACE = timedelta(days=3)  # a payment executes the day asked and shows on a statement within a day or two
 FALLBACK_WINDOW = (timedelta(days=1), timedelta(days=7))  # a payment with no reference is matched only if it posted from a day before to a week after the run's day
 
@@ -81,7 +81,7 @@ def trace(lines: Sequence[BankLine], payments: Sequence[RunPayment], vendors: Ve
     other_out = 0
     unchecked = 0
     for line in sorted((ln for ln in lines if ln.direction is Direction.OUT), key=lambda ln: (ln.posted, ln.id)):
-        ref = next((r for r in REFERENCE.findall(line.memo) if r in by_ref), None)
+        ref = next((r for r in (f"{head}-{tail}".lower() for head, tail in REFERENCE.findall(line.memo)) if r in by_ref), None)
         if ref is not None:
             payment = by_ref[ref]
             hit = Traced(line, payment, "reference")
