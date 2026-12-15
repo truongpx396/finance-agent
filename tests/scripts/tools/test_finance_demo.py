@@ -99,3 +99,10 @@ def test_drop_puts_vendors_bills_and_statements_in_their_folders_and_never_a_run
         "finance-drop/inbox/vendors/vendors.csv",
     ] and sorted(store.objects) == sorted(put)
 
+
+
+def test_the_demo_ledger_belongs_to_the_tenant_the_demos_people_sign_in_to():
+    """It was `maildemo` after the people moved to `ecorp`: `make finance-demo-accounts` filled a ledger that `ethan` and `lead` cannot see."""
+    from scripts.mail_scenarios.demo import load_personas
+
+    assert demo.TENANT == load_personas().organization

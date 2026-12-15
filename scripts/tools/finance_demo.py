@@ -23,7 +23,7 @@ from app.core.config import settings
 from app.domains.finance.rules.payment_files import parse_batch
 from app.domains.finance.rules.payment_screen import normalize_account
 
-TENANT = "maildemo"  # the mail demo's tenant (scenarios/mail/world.yaml): the watcher, the finance jobs and the ledger must agree
+TENANT = "ecorp"  # the mail demo's tenant (scenarios/mail/personas.yaml, `organization`): the watcher, the finance jobs, the people and the ledger must agree
 CURRENCY = "EUR"
 ACCOUNT_IBAN = "DE02120300000000202051"  # the client's own account, the one the demo pays from (FINANCE_PAYER_ACCOUNTS=EUR=DE02120300000000202051)
 
