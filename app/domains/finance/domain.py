@@ -1,4 +1,4 @@
-"""The finance domain: the payment-control assistant (docs/FINANCE_CLOSE.md).
+"""The finance domain: the payment-control assistant (docs/FINANCE_CONTROL.md).
 
 It reads a tenant's ledger and payment batches, every day, and tells a bookkeeper what is safe to pay, what the bank shows was paid, and what needs a person. The rules that match a line to an invoice are code (`app/domains/finance/rules/reconciliation.py`); the
 model picks a tool, quotes what it returns and explains the exceptions. Its three writes (`hold_payment`, `release_hold`, `record_callback`, `action_tools.py`) only record a decision a person approved;

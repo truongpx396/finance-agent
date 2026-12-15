@@ -158,7 +158,7 @@ DOCS: list[SampleDoc] = [
                 "for all open-source users.",
         "domains": _FOR_CUSTOMERS_AND_STAFF,
     },
-    # The finance agent's own reading (docs/FINANCE_CLOSE.md): fiction, written for the demo, read only by the finance domain. The two policy pages are what an investigator quotes when a vendor
+    # The finance agent's own reading (docs/FINANCE_CONTROL.md): fiction, written for the demo, read only by the finance domain. The two policy pages are what an investigator quotes when a vendor
     # asks to be paid elsewhere; the remittance advice is what it finds for a payment no rule could place (it matches the seeded month's B0093: 2,900.00 EUR paid against 3,000.00 EUR open).
     {
         "id": 7,

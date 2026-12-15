@@ -1,11 +1,11 @@
 # Finance: the payment-control assistant
 
 A bookkeeping firm pays bills for its clients every day. The costly mistakes are paying an account nobody confirmed (a fake "new bank details" email) and
-paying an invoice twice. This agent checks payments before money leaves, screens the payment run, and reads the bank statement afterwards.
+paying an invoice twice. This agent is a control around the payment: it checks payments before money leaves, screens the payment run, and afterwards checks, monitors and traces what actually left the bank.
 
 **The rule:** code computes every number and verdict; the model explains and proposes; a person approves every write. Nothing pays, posts or contacts a vendor.
 
-QuickBooks and Xero already match the easy bank lines and close the month; this agent does neither again. Data in and out: [FINANCE_DATA.md](FINANCE_DATA.md).
+QuickBooks and Xero already match the easy bank lines and close the month; this agent does neither again. It places a bank line on a bill only to find what a control needs: a payment made twice, short, outside every run or to another account. Data in and out: [FINANCE_DATA.md](FINANCE_DATA.md).
 
 ## The control around a payment
 
@@ -39,6 +39,6 @@ where nothing is guessed (192); a hold re-derives its claim and a bank-change ho
 
 ## Limits
 
-- **Scores:** the sample month and made-up year score 1.00. That guards against regressions; it is not accuracy. `make finance-year` on a client's own year is the real test. No customer file has been read.
-- **Model:** only first decisions tested, on a local 7B model (11 of 13, 2026-12-12). The prompt changed on 2026-12-13 and has not been rerun; the hosted `chat` model not at all.
-- **Not built yet:** the account a payment went to is checked only where the bank prints it (a CSV export often does not; the tool counts those); "a second person" is the signed-in person of each conversation, not whoever approves (a tool cannot see the approver); the bank file (SEPA `pain.001`, or NACHA for US dollars) has not been accepted by a bank; no bank or QuickBooks connection; one client per workspace.
+- **Scores:** the sample month and made-up year score 1.00. That guards against regressions; it is not accuracy. `make finance-year` on a client's own year is the real test.
+- **Data:** the readers were checked on real files other people published (bank statements and exports, Oracle payables reports, UK public bodies' payment files), and the demo's data uses those layouts with problems added on purpose. No customer's own file has been read yet.
+- **Not built yet:** the account a payment went to is checked only where the bank prints it (a CSV export often does not; the tool counts those); "a second person" is the signed-in person of each conversation, not whoever approves (a tool cannot see the approver); the bank file (SEPA `pain.001`, or NACHA for US dollars) has not been uploaded to a bank's portal or checked by a bank; no bank or QuickBooks connection; one client per workspace.

@@ -1,12 +1,12 @@
 # Demo: the agent working across the books, the vendor's email and the bank
 
-The ten minutes are the agent's work, not the files. The books (bills, vendors, last-paid accounts) are loaded **before** the meeting: say so in one sentence, and open the drop folder's `done/` only if asked. What is shown is three things, each a selling point:
+The ten minutes are the agent's work, not the files. The books (bills, vendors, last-paid accounts) are loaded **before** the demo, so the time goes on what the agent does with them. Three things are shown, each a selling point:
 
 1. **It stops the wrong-account payment and keeps the proof.** A vendor's "new bank account" email starts the agent on its own. It checks the email, holds the vendor's bills and lists the numbers on file *before* the email to call. A release is refused until a call is recorded and a second person lifts it, and the record is one page for the managing partner or an insurer. *(events 2, 4, 4b)*
 2. **It does payment day across the books, vendors, holds and accounts.** Asked for a run, it screens every payment, writes one bank file with only the clean ones and says why each other bill was left out. *(event 3)*
 3. **It watches what actually left the bank and gives the bookkeeper one daily list.** The statement lands; it finds a payment no run asked for and one sent to another account, then answers *Give me today's worklist*. *(events 5, 5b)*
 
-You do not run commands during the demo: an email arrives, a person talks to the agent, a statement lands, and the containers do the rest. The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [FINANCE_CLOSE.md](FINANCE_CLOSE.md).
+There are no commands to type during the demo: an email arrives, a person talks to the agent, a statement lands, and the containers do the rest. The customer and the problem are in [BRIEF.md](BRIEF.md); what is built is in [FINANCE_CONTROL.md](FINANCE_CONTROL.md).
 
 **Two kinds of run.** A *payment run* (event 3) is a batch of payments that becomes one bank file; a person asks for it. A run that "starts on its own" (events 2 and 5) is an agent session started by an event; it reads and proposes, and pays nothing.
 
@@ -14,7 +14,7 @@ You do not run commands during the demo: an email arrives, a person talks to the
 
 | About | The agent's work | Selling point | Event below |
 |---|---|---|---|
-| 30 s | **The attacker's first move.** A vendor's phone is changed in the books (a file is dropped; the books were loaded before the meeting). The team channel marks it critical | 1 | 1b |
+| 30 s | **The attacker's first move.** A vendor's phone is changed in the books (a file is dropped; the books were loaded before the demo). The team channel marks it critical | 1 | 1b |
 | 2 min | **The email.** The agent's run starts on its own. A lookalike sender is held back before any model reads it; the investigator reads the email's checks, the firm's payment policy and the insurer's condition; the agent proposes a hold on each of the three bills and names the numbers to call | 1 | 2 |
 | 2 min | **Payment day.** *Prepare the payment run for everything due by 15 December.* The bank file leaves the held bills out, each with its reason | 2 | 3 |
 | 2.5 min | **The proof.** *I phoned PayStream...*, then *Release the hold on B-5001* (refused, and why), then *Show me the evidence record* | 1 | 4, 4b |
@@ -41,10 +41,9 @@ The reader will not guess: one vendor spelled two ways inside a bill file is ref
 |---|---|
 | The whole story's logic: files load, a forged email holds a vendor's invoices, the run leaves them out, a vendor who says no keeps the hold, a payment made by hand anyway is found | **Tested with no model**: `pytest tests/domains/finance/test_the_demo_story.py -q`. The text below is what the tools said in that run |
 | The jobs container taking files from the drop folder | **Run once** against a real RustFS and Postgres (pattern 195); **not** through the front door |
-| The agent's own choices: sending the two investigators out in one step, quoting a document's title, proposing the holds, explaining | **Not rehearsed on any model.** `make prompt-check` has not been run on this prompt |
 | Slack and web approval cards, Langfuse traces, the mail watcher on a timer | **Not run in this setup** |
 
-If the live stack fails, the first row is the fallback: it runs the same story in a second and prints the same numbers.
+The first row also runs the same story in a second, with no stack, and prints the same numbers.
 
 ## Setup, once
 
@@ -61,7 +60,7 @@ Open the web page (one domain: *Finance / Payment control*) and the RustFS conso
 
 ## The five events
 
-**1. A file is dropped (before the meeting; on request in it).** Put `vendors.csv` then `bills.csv` under `finance-drop/inbox/vendors/` and `.../bills/` in the console.
+**1. A file is dropped** (before the demo). Put `vendors.csv` then `bills.csv` under `finance-drop/inbox/vendors/` and `.../bills/` in the console.
 Within ten seconds the team channel says: *Vendor list vendors.csv: 3 vendor(s), 6 phone or email added.* and
 *Bill file bills.csv: 6 invoice(s) and 0 credit note(s) read, 6 new, 0 already on file, 0 changed; 2 row(s) left out because they are not live bills (a void bill, a payment, a total line); 1 bill(s) have no number, so a bank's memo cannot name them and only their amount can place them.*
 Each file moves to `done/` with a note beside it, and the note lists each left-out row and why (`left out row 11: status 'Voided': not a live bill`, `left out row 12: a total line`).
@@ -130,7 +129,7 @@ Invoices entered twice in the ERP (whole ledger, not only the period): 1.
 - INV-5001 (B-5001), 5001 (B-5003): PayStream, 1,240.00 EUR
 ```
 
-Then ask: *Give me today's worklist.* The `daily-bank-check` playbook tells the agent to make six reads in one step, put what was paid outside the control first, report the duplicate copies already held, send the `exception-investigator` out on lines nobody could place, and end with *Needs a person's decision*, each item naming who decides. The agent's wording is not rehearsed on any model; every figure in it is a tool's.
+Then ask: *Give me today's worklist.* The `daily-bank-check` playbook tells the agent to make six reads in one step, put what was paid outside the control first, report the duplicate copies already held, send the `exception-investigator` out on lines nobody could place, and end with *Needs a person's decision*, each item naming who decides. Every figure in it is a tool's.
 
 **5b. The same payment, sent to the wrong account.** The name and the amount are the run's; only the account differs, which is what a name match cannot see. The made-up bank prints each payee's account, and `--redirect` sends one payment elsewhere:
 
@@ -145,7 +144,7 @@ Paid to another account than the run asked for: 1. ...
 
 The same `critical` notice goes out, by count, and the accounts are in the note beside the file.
 
-## When they ask about messy data
+## Messy data: the same reader on a US-format export
 
 The demo's `bills.csv` already carries the problems above, in German format. The same reader takes a US-format QuickBooks-style file, `scenarios/ledger/bills-us.csv` (a title above the header, US dates, `1,250.00`, `(250.00)`, a bill with no number, the same bill twice, a voided bill, a payment and a total among the bills). `--check` stores nothing:
 
@@ -164,17 +163,17 @@ bills-us.csv: 4 invoice(s), 1 credit note(s), 2 vendor(s), 1 row(s) not read, 3 
   note: 1 bill(s) have no number: a bank's memo cannot name them, only their amount can place them
 ```
 
-This is code, not the model: the reader decides and says why, and what it cannot read goes to a person. No QuickBooks or Xero export has been read; the shapes come from files other people published (pattern 192).
+This is code, not the model: the reader decides and says why, and what it cannot read goes to a person. The shapes follow the layouts QuickBooks, Xero and Oracle document and files other people published (pattern 192); no customer's own export has been read yet.
 
 ## Observe it
 
 Each run is a trace in Langfuse (what the model saw, each tool and investigator call, the cost); the loop and the files are counted (`agent_finance_drop_files_total`, alert `FinanceJobsFailing`);
 a tool that reaches outside (`web_search`, `read_vendor_page`) waits for a person who sees what would be sent.
 
-## Limits, said before they are asked
+## Limits
 
-- **The data is invented**; no customer's file has been read. The readers have run on other people's public sample files (pattern 191).
+- **Real layouts, limited data.** The demo's content is invented, in the layouts real exports and statements use, with the problems above added on purpose. The readers were also run on real files other people published (53 bank statements and exports, Oracle payables reports, UK public bodies' payment files: [BRIEF_SOURCES.md](BRIEF_SOURCES.md#the-data-behind-the-demo), patterns 191 and 192). No customer's own file has been read yet.
 - **The account a payment went to is checked only where the bank prints it**: MT940 and camt.053 do, many CSV exports do not, and the tool says how many payments it could not check (pattern 200).
-- **The bank file has not been uploaded to a bank.** It is SEPA `pain.001`, or a NACHA file for US dollars when an ACH origin is set (patterns 198 and 201); the NACHA file is checked by a second implementation of the format, not by a bank.
+- **The bank file has not been uploaded to a bank's portal or checked by a bank.** It is SEPA `pain.001`, or a NACHA file for US dollars when an ACH origin is set (patterns 198 and 201); the NACHA file is checked by a second implementation of the format.
 - **"A second person" is the signed-in person of each conversation**, not whoever clicks approve (pattern 196).
 - **The dev object store is RustFS**, pinned by digest: it replaced MinIO, whose image is no longer published, and it is a young project (1.0 in 2026). Production uses Spaces. Files in an old MinIO volume are not carried over (pattern 195).

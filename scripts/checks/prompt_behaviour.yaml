@@ -274,7 +274,7 @@ sales:
 finance:
   # Each case states what the prompt and the tool descriptions are meant to make the model do first. Run on 2026-12-12 against qwen2.5:7b (local Ollama, --repeat 2): 11 of 13 pass every run
   # (the 13 then included record-one-match, dropped with `post_match`; the 12 left have not been run since);
-  # worklist and cannot-pay fail (they failed on 2026-12-11 too), see docs/FINANCE_CLOSE.md. no-period-given replaced asks-the-period when the period moved into code (pattern 187): with no days named the
+  # worklist and cannot-pay fail (they failed on 2026-12-11 too), see docs/FINANCE_CONTROL.md. no-period-given replaced asks-the-period when the period moved into code (pattern 187): with no days named the
   # model must call the tool with none, and say no year. The hosted `chat` alias has not been run. The prompt was reframed for daily payment control on 2026-12-13 (the close skill became
   # daily-bank-check, pattern 193); worklist now asks for today's, and none of these has been run on that prompt yet.
   - {id: summary, user: "How does the bank reconciliation for 2026-11-01 to 2026-11-30 stand?", expect: {tool: [reconciliation_summary]}}

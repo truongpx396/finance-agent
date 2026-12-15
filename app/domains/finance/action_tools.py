@@ -1,4 +1,4 @@
-"""The finance domain's four writes and the read of them: `hold_payment`, `release_hold`, `record_callback`, `prepare_payment_run`, `list_pending_actions` (docs/FINANCE_CLOSE.md).
+"""The finance domain's four writes and the read of them: `hold_payment`, `release_hold`, `record_callback`, `prepare_payment_run`, `list_pending_actions` (docs/FINANCE_CONTROL.md).
 
 Each only RECORDS a decision (a hold, a phone call, a bank file prepared, in `fin_pending_actions`, `fin_callbacks` and `fin_payment_runs`); nothing here moves money, posts to the ERP or tells a vendor anything. Each is `mutating`, so the graph pauses for an
 approver of the domain before it runs (Principle II), and neither is `auto_approvable`: a hold is read back by the payment run, which is not "read only by a call that asks for it"

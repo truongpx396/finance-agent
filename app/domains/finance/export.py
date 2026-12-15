@@ -1,4 +1,4 @@
-"""What leaves the finance module as a file: the open holds the payment run reads (docs/FINANCE_CLOSE.md).
+"""What leaves the finance module as a file: the open holds the payment run reads (docs/FINANCE_CONTROL.md).
 
 Standard library and `app/domains/finance/rules/reconciliation.py` only. A file is a read of what a person already approved: building it changes nothing. Every text cell passes `safe_cell`: a vendor name is typed into an ERP by someone else, and a cell that begins with `=`, `+`, `-` or `@`
 is a formula to a spreadsheet that opens the file (CSV injection), so it is written as text.

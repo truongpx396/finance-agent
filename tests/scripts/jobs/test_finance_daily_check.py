@@ -1,4 +1,4 @@
-"""The job that starts the daily bank check (scripts/jobs/finance_daily_check.py, docs/FINANCE_CLOSE.md).
+"""The job that starts the daily bank check (scripts/jobs/finance_daily_check.py, docs/FINANCE_CONTROL.md).
 
 Held here: the run is asked for in the finance domain with a playbook that domain really has and a reference the API accepts, the reference names the day that just ended (so a rerun for
 the same day starts nothing and tomorrow starts one), no autonomy and no labels are asked for (a hold waits for an approver), a refused sign-in is one attempt and exit 1, and each

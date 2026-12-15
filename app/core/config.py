@@ -558,7 +558,7 @@ class Settings(BillingSettings):
     system_run_max_open: int = Field(default=20, ge=1)  # per tenant: runs in progress or paused; over it a start is a 429, so a pile of unanswered pauses is bounded
     system_run_pause_expiry_hours: int = Field(default=24, ge=1)  # a pause nobody answered in this long is cancelled, never approved
 
-    # The finance payment-control assistant (docs/FINANCE_CLOSE.md). A hold only blocks, but a model that proposes dozens in a day is wrong or manipulated, and each one stops a vendor being paid.
+    # The finance payment-control assistant (docs/FINANCE_CONTROL.md). A hold only blocks, but a model that proposes dozens in a day is wrong or manipulated, and each one stops a vendor being paid.
     finance_max_holds_per_day: int = Field(default=25, ge=1)  # per tenant and person: holds proposed in the last 24 hours (released ones count); over it a hold is refused until a person raises it
     # A callback for a hold on changed bank details must go to a number the vendor had on file BEFORE the email (docs/TOOL_PATTERNS.md 196). One added after the tenant's first load of vendors must also have been
     # on file this many days before the email: changing a vendor's phone and then its bank account is one attack in two steps. 0 trusts any number that was on file before the email.

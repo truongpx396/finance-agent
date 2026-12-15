@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-finance-agent: a payment-control assistant for a bookkeeping firm's daily payments (a vendor's bank-change email held, a payment batch screened, the bank statement read against the books) built as a finance domain on the graph-agent-core runtime (`docs/ORIGIN.md`, `docs/FINANCE_CLOSE.md`; the rest of this file describes the runtime it inherited). The rule the finance domain is built around: the model never produces or changes a number, deterministic code does (`app/domains/finance/rules/reconciliation.py`), and what it cannot place is left for a person. The runtime: a production-shaped, multi-tenant, multi-domain LangGraph RAG agent. LiteLLM
+finance-agent: a payment-control assistant for a bookkeeping firm's daily payments (a vendor's bank-change email held, a payment batch screened, the bank statement read against the books) built as a finance domain on the graph-agent-core runtime (`docs/ORIGIN.md`, `docs/FINANCE_CONTROL.md`; the rest of this file describes the runtime it inherited). The rule the finance domain is built around: the model never produces or changes a number, deterministic code does (`app/domains/finance/rules/reconciliation.py`), and what it cannot place is left for a person. The runtime: a production-shaped, multi-tenant, multi-domain LangGraph RAG agent. LiteLLM
 proxy → any OpenAI-compatible LLM (Ollama in dev), Qdrant, Postgres, Redis Streams, Langfuse,
 FastAPI. Five example domains (Ecorp, support, ops, sales and the customer-facing support-public) run on one unmodified graph. Python 3.13.
 

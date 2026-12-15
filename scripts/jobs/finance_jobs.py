@@ -1,4 +1,4 @@
-"""The finance-jobs process: one container that does, on its own, what the finance jobs did when a person ran them (`make finance-jobs-up`; docs/FINANCE_CLOSE.md).
+"""The finance-jobs process: one container that does, on its own, what the finance jobs did when a person ran them (`make finance-jobs-up`; docs/FINANCE_CONTROL.md).
 
 Every tick (`FINANCE_JOBS_TICK_SECONDS`) it handles the files waiting in the drop folder (`finance_drop.py`). Every `FINANCE_JOBS_MAIL_EVERY_SECONDS` it runs one mail-watcher pass (`mail_watch.py`: a vendor's
 bank-change email becomes a run in this domain). Once a day, at the first tick after `FINANCE_JOBS_DAILY_AT` (UTC), it starts the daily bank check for yesterday (`finance_daily_check.py`). The

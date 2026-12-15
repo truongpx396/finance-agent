@@ -26,6 +26,8 @@ Code computes every figure, a model explains and proposes, and a person approves
 
 A bookkeeping firm pays vendor bills for its clients. Money goes wrong in three ways: to the **wrong account** (a fake "we changed our bank details" email), **twice**, or with **no proof** anyone checked. This agent sits in front of the payment and works across what the firm already has: the client's **bills** (an export from QuickBooks or Xero), the **vendor list**, the vendors' **emails** and the **bank statement**.
 
+It is a control around the payment, not a month-end close or reconciliation tool. **Before** the money leaves it stops what it can (a held vendor, a screened payment run); **after**, it checks, monitors and traces what actually went out. Matching a bank line to a bill is only how that after-check finds a payment made twice, short or outside any run.
+
 ```mermaid
 flowchart LR
   subgraph IN["What the firm already has"]
@@ -133,10 +135,10 @@ Then drop the files in the RustFS console (http://localhost:9001/rustfs/console/
 | | |
 |---|---|
 | **Built** | Bank-change email → hold → recorded callback → release, with an evidence page per hold · a phone changed before the bank details is a critical alert · invoice entered twice → hold · payment-batch screen (CSV, pain.001) · a payment run that writes the bank file (SEPA, or NACHA for US dollars) without held or unclean payments · every payment out traced to its run and account · statement files (MT940, camt.053, CSV) that must foot · the ERP's bill export, nothing guessed · a daily worklist, daily or on request · the finance jobs as one container: a file dropped in a folder, the mail watcher and the daily check start on their own
-| **Next** | The demo rehearsed on the hosted model · the approver's identity passed to the tools (so "a second person" means whoever approves) · reading vendor changes from QuickBooks, read-only, so a change made there starts the same hold |
-| **Not claimed** | Accuracy on real data (no customer file read yet) · a live bank or ERP connection (a person hands over files) · tested behaviour on the hosted model |
+| **Next** | The approver's identity passed to the tools (so "a second person" means whoever approves) · reading vendor changes from QuickBooks, read-only, so a change made there starts the same hold |
+| **Not claimed** | Accuracy on a customer's own data (none read yet) · a live bank or ERP connection (a person hands over files) · a bank accepting the bank file |
 
-What is built and what is not: [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
+What is built and what is not: [docs/FINANCE_CONTROL.md](docs/FINANCE_CONTROL.md). The data: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
 
 ## 🔍 Where a number comes from, and when a hold may lift
 
@@ -188,7 +190,7 @@ flowchart TD
 
 ## 📊 The data, its problems, and how they are handled
 
-The agent reads files and emails that a bank, an ERP or a stranger wrote, so they arrive with the problems real files have. Code handles each the same way every time, and what no rule can settle is left for a person with the reason: nothing is repaired or guessed. What is kept, and for how long: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
+The agent reads files and emails that a bank, an ERP or a stranger wrote, so they arrive with the problems real files have. Code handles each the same way every time, and what no rule can settle is left for a person with the reason: nothing is repaired or guessed. The demo's data has these problems on purpose, in the layouts real exports use; the readers were also run on real files others published ([sources](docs/BRIEF_SOURCES.md#the-data-behind-the-demo)). What is kept, and for how long: [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md).
 
 | Data, and where from | The real problem | What happens |
 |---|---|---|
@@ -285,18 +287,17 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 | `app/domains/finance/rules/statement_files.py` · `app/domains/finance/statement_import.py` · `scripts/tools/finance_statement.py` · `finance_year.py` · `scenarios/statements/` | The MT940, camt.053 and CSV readers · the check that a file foots before it is stored · `make finance-statement` and `make finance-year` · bank files in real layouts (invented content) |
 | `app/domains/finance/rules/ledger_files.py` · `app/domains/finance/ledger_import.py` · `scripts/tools/finance_invoices.py` · `scenarios/ledger/` | The ERP's invoice and vendor files read one row per bill, nothing guessed · `make finance-invoices` · files in the shapes real exports take (invented content) |
 | `tests/domains/finance/rules/test_reconciliation.py` · `tests/domains/finance/` | The rules, one trap each · the store, use cases and tools |
-| `docs/BRIEF.md` · `docs/DEMO.md` · `docs/FINANCE_CLOSE.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | The one-page brief · what runs, in what order · what is built and what is not · the data: what comes in, what is kept, what goes out · where this repository comes from |
+| `docs/BRIEF.md` · `docs/DEMO.md` · `docs/FINANCE_CONTROL.md` · `docs/FINANCE_DATA.md` · `docs/ORIGIN.md` | The one-page brief · what runs, in what order · what is built and what is not · the data: what comes in, what is kept, what goes out · where this repository comes from |
 
 ## 🚧 Known gaps
 
-- **No real data yet.** No customer's bank or ERP file has been read; the readers ran on other people's public sample files. A pilot's first week is `--check` on the client's own files.
+- **Real layouts, limited data.** The readers were checked on real files others published and follow the layouts the banks and ERPs document, and the demo's data adds problems on purpose. No customer's own bank or ERP file has been read yet: a pilot's first week is `--check` on the client's own files.
 - **No live connections.** A person exports the bank statement and the ERP's bills as files, or drops them in a folder; there is no bank API and no QuickBooks connection.
 - **The hold stops what the firm prepares.** A client who pays straight from BILL, QuickBooks Bill Pay or a bank portal is not stopped, and a bank change made there is not seen yet.
-- **No bank has accepted the bank file.** It is SEPA `pain.001`, or NACHA for US dollars, checked against the format's own arithmetic, not a bank's portal.
+- **The bank file has not been uploaded to a bank's portal or checked by a bank.** It is SEPA `pain.001`, or NACHA for US dollars, checked against the format's own arithmetic.
 - **"A second person" is the signed-in person of the conversation,** not whoever clicks approve, and the evidence record is assembled from the rows: it is not tamper-evident.
-- **Model behaviour is barely tested.** Only first decisions, on a local model; the hosted `chat` model has not been run.
 
 ## 📚 Further reading
 
-[docs/BRIEF.md](docs/BRIEF.md) · [docs/DEMO.md](docs/DEMO.md) · [docs/FINANCE_CLOSE.md](docs/FINANCE_CLOSE.md) · [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md) (this project) · [docs/ORIGIN.md](docs/ORIGIN.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/GRAPH_PATTERNS.md](docs/GRAPH_PATTERNS.md) (the graph, each pattern with the bug that motivated it) ·
+[docs/BRIEF.md](docs/BRIEF.md) · [docs/DEMO.md](docs/DEMO.md) · [docs/FINANCE_CONTROL.md](docs/FINANCE_CONTROL.md) · [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md) (this project) · [docs/ORIGIN.md](docs/ORIGIN.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/GRAPH_PATTERNS.md](docs/GRAPH_PATTERNS.md) (the graph, each pattern with the bug that motivated it) ·
 [docs/TOOL_PATTERNS.md](docs/TOOL_PATTERNS.md) · [docs/ACCESS_PATTERNS.md](docs/ACCESS_PATTERNS.md) · [docs/README.md](docs/README.md) (the map of every pattern) · [.specify/memory/constitution.md](.specify/memory/constitution.md) · [deploy/README.md](deploy/README.md) (the runbook)

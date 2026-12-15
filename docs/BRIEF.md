@@ -10,13 +10,13 @@ Repo: https://github.com/truongpx396/finance-agent Â· demo: [DEMO.md](DEMO.md) Â
 
 - **Wrong account.** A client nearly paid a "new bank account" email from a hijacked vendor mailbox. The usual attack first changes the vendor's phone, so the callback reaches the attacker. Business email fraud is the second-largest reported US cybercrime loss: about $3.05B in 2025.
 - **Paid twice.** A duplicate found at year end: one bill entered twice, its number written two ways (`INV-5001`, `5001`).
-- **No proof.** Many policies pay only if the firm phoned a number it already had and kept a record (check the wording); an appeals court refused an accounting firm's $99,000 claim on fake emails. Today nobody could show it.
+- **No proof.** Some policies pay only if the firm phoned a number it already had and kept a record, so each policy's wording decides; an appeals court refused an accounting firm's $99,000 claim on fake emails. Today nobody could show it.
 
 ## Why I chose it
 
-The loss is measured, so a buyer can price it. The control is checkable (a call was recorded or not, a payment traced or not), so claims can be tested, not argued. And it needs an agent that never invents a number: every figure is code's.
+It is a real problem that still needs solving: firms move clients' money on an email and a phone call, and afterwards nobody can show what was checked. It suits an agent: the loss is measured, the control is checkable (a call recorded or not, a payment traced or not), and every figure must be code's, never the model's.
 
-[[YOUR REASON: your own connection to finance or bookkeeping work, in one or two sentences.]]
+I have some past experience in blockchain finance and now want to explore what AI agents can do for real problems in traditional finance, where money still moves on emails and phone calls.
 
 ## What it is, and is not
 
@@ -27,23 +27,23 @@ The loss is measured, so a buyer can price it. The control is checkable (a call 
 
 | | Cares about | What I'll show |
 |---|---|---|
-| **Managing partner** (budget) | Cost per client, time to roll out, liability, what clients think | A 4-week pilot on 3 clients for [[PRICE]], and a one-page record per hold for the insurer |
+| **Managing partner** (budget) | Cost per client, time to roll out, liability, what clients think | A 4-week pilot on 3 clients for $4,000 fixed, then about $30 per client a month ($1,200 for 40), and a one-page record per hold for the insurer |
 | **Systems lead** (technical) | Where numbers come from, how answers are checked, client data | Rules in plain code, a statement that must foot, approvals, exactly-once writes, tests, and the limits below |
 
 ## Why they have not signed
 
 | Worry | Answer |
 |---|---|
-| **Budget:** another fee per client | Compare it with one wrong payment ($99,000 in the court case). The pilot caps the commitment |
+| **Budget:** another fee per client | About $1,200 a month for 40 clients, against $99,000 for one wrong payment in the court case. The pilot caps the commitment |
 | **AI:** "will it make up numbers?" | It cannot state a figure no tool returned; the answer is sent back. Every write waits for a person |
 | **Competitor:** "QuickBooks, Xero, Ramp and BILL do this" | They match lines, alert on a changed account and guard their own payments. I found none that holds the invoices until a recorded callback to a number held before the change ([comparison](BRIEF_SOURCES.md)) |
 | **Data:** clients' bank files going to a model | Which model answers, and what is redacted first, is their call before the pilot. Week one is `--check` on their files, which stores nothing |
 
 ## Assumptions and limits
 
-- **No real data yet.** The data is invented but has the problems real files have: a bill with no number, one bill twice with its number written two ways, rows that are not bills, the email against the books on whom to call, the bank's capitals against the books' name. Code handles each and says why; what it cannot place goes to a person. The readers also ran on other people's public sample files.
+- **Real layouts, limited data.** The readers were checked on real files others published (bank statements, Oracle payables reports, UK public bodies' payment files) and follow the layouts SWIFT, ISO 20022, QuickBooks, Xero and Oracle document. The demo's data uses them with problems added on purpose (missing values, duplicates, mixed formats, sources that disagree); code handles each and says why, and what it cannot place goes to a person. No customer's own export has been read yet ([sources](BRIEF_SOURCES.md#the-data-behind-the-demo)).
 - **Files, not live feeds.** The hold stops what the firm prepares, not a client who pays straight from BILL, QuickBooks Bill Pay or a bank portal.
 - **The paid-to account is checked only where the bank prints it** (MT940, camt.053; many CSVs do not, and the tool counts those).
-- **No bank has accepted the file** (SEPA `pain.001`; NACHA for US dollars, checked against the format's own arithmetic).
+- **The bank file is not yet uploaded to a bank's portal or checked by a bank** (SEPA `pain.001`; NACHA for US dollars). It is checked against each format's own arithmetic.
 - **"A second person" is the signed-in person of the conversation**, not whoever clicks approve. The evidence page is not tamper-evident.
-- **No model has run the agent's own choices**; the logic underneath is tested with no model. Built on my own runtime ([ORIGIN.md](ORIGIN.md)).
+- **Built on my own runtime** ([ORIGIN.md](ORIGIN.md)). The price is my estimate, to test with the firm.
