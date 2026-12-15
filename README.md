@@ -88,29 +88,124 @@ Everything arrives as files a person drops in a folder, plus a read-only mailbox
 
 ## 🚀 Quickstart and demo
 
-The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo shows the agent's work, not the files, and is started by events (an email, a person's question, a bank statement), not commands. What runs, in what order, and what has and has not been checked is [docs/DEMO.md](docs/DEMO.md).
+The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo is started by events (an email, a bank file, a person's question), not commands; what runs in what order, and what has and has not been checked, is [docs/DEMO.md](docs/DEMO.md).
 
-**1. No services** (Python 3.13): the whole story's logic, through the real use cases.
+**Needs:** Docker with Compose, Python 3.13, `openssl`, and a free [Google AI Studio key](https://aistudio.google.com/app/apikey). From a new machine to the finance agent, in order:
 
-```bash
-pip install -r requirements.txt
-pytest tests/domains/finance/test_the_demo_story.py -q     # the demo's story, hermetic
-python -m scripts.tools.finance_sample                     # the seeded month: the data-quality report, every decision, the score
-python -m scripts.tools.finance_statement --check scenarios/statements/german-mt940.sta   # a statement must foot, or it says how far off it is
-```
-
-**2. The live demo** (Docker with Compose, a native [Ollama](https://ollama.com) that the gateway reaches at `host.docker.internal:11434`, Node 22 for the web client). The dev chat model is hosted (a Google AI Studio key in `.env`; `CHAT_MODEL=chat-backup` runs a local one). The containers do the work:
+**1. Python environment.** The make targets call `python`, so activate the venv in every new terminal.
 
 ```bash
-cp .env.example .env     # then the keys it asks for, and MAIL_WATCH_*, ENABLED_DOMAINS, SYSTEM_RUN_DOMAINS, FINANCE_PAYER_* (docs/DEMO.md, "Setup, once")
-make up-app && make front-door-up && make mail-demo-setup
-make ingest                                                # the firm's own documents the agent searches
-make finance-demo-files && make finance-demo-accounts && make finance-jobs-up
+python3.13 -m venv .venv && source .venv/bin/activate && pip install -r requirements.txt
+cp .env.example .env
 ```
 
-Then drop the files in the RustFS console (http://localhost:9001/rustfs/console/), run `make mail-demo SCENARIO=13`, and talk to the agent on the web page. Ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Did we enter any bill twice?* · *Give me today's worklist.* The demo's files carry the problems in [the data section](#-the-data-its-problems-and-how-they-are-handled) below. Behind the front door, `STAFF_ROLES` decides who may open a team assistant such as this one ([.env.example](.env.example)).
+**2. Fill `.env`.** `.env.example` already holds every default; set only these.
 
-**3. Your own files, or running from source.** `make up` also adds the `fin_*` tables to an existing database (`make appdata-migrate` does only that). Without the app's containers: `AGENT_WORKER_DOMAINS=finance make agent-worker`, then `make web-build && make serve` (http://localhost:8000) or `AGENT_DOMAIN=finance make chat`.
+```bash
+GOOGLE_API_KEY=                      # aistudio.google.com/app/apikey: Create API key. Free tier: sample data only
+CRAWL4AI_API_TOKEN=                  # you make it: openssl rand -hex 32 (the page reader the agent's web tool uses)
+SERPER_API_KEY=                      # optional, serper.dev/api-keys (free credits): the agent's web search, and each search waits for approval
+LANGFUSE_PUBLIC_KEY=                 # step 4
+LANGFUSE_SECRET_KEY=                 # step 4
+
+ENABLED_DOMAINS=finance              # show only Finance / Payment control
+MAIL_WATCH_TENANT=ecorp              # the tenant the demo's people, files and mail belong to; it also starts the finance jobs
+SYSTEM_RUN_DOMAINS=finance           # a mail or a bank check may start a run here...
+SYSTEM_RUN_ROLES=system-runner       # ...started by the mail watcher's account
+SHARED_SESSION_APPROVER_ROLES=team-approver   # who answers a team run's pause (user `lead`)
+SHARED_SESSION_READER_ROLES=team-reader       # who may only read it
+FINANCE_PAYER_NAME="Orbitly"         # the payment run's payer, and the account each currency is paid from
+FINANCE_PAYER_ACCOUNTS=EUR=DE02120300000000202051
+FINANCE_DROP_CURRENCY=EUR            # the demo's bill files: euros, written 1.240,00 and 20.11.2026
+FINANCE_DROP_FORMAT=de
+HINTS_ENABLED=true                   # an open page learns a turn started, so it stops polling
+```
+
+One value per line: a trailing comma or space becomes part of the value. Optional, raising the limits (defaults: 100000 tokens and $2 a turn, $200 a tenant a day, no monthly cap):
+
+```bash
+MAX_TOKENS_PER_TURN=200000
+MAX_COST_USD_PER_TURN=10
+MAX_COST_USD_PER_TENANT_PER_DAY=2500
+MAX_COST_USD_PER_TENANT_PER_MONTH=50000
+MAX_COST_USD_PER_PRINCIPAL_PER_DAY=1000
+MAX_COST_USD_PER_PRINCIPAL_PER_MONTH=10000
+```
+
+*Models.* Every call goes through the LiteLLM gateway ([deploy/dev/litellm-config.yaml](deploy/dev/litellm-config.yaml)), and one `GOOGLE_API_KEY` serves all of them:
+
+| Alias | Gemini model | Use |
+|---|---|---|
+| `chat` | `gemini-3.5-flash-lite` | every turn |
+| `chat-medium` | `gemini-3-flash-preview` | the router's middle tier; unused until `MEDIUM_CHAT_MODEL` is set |
+| `chat-strong` | `gemini-4-hydrogen` | leave unused (`STRONG_CHAT_MODEL` empty): it answered 4 of 6 calls when measured, and the config says so |
+| `embed` | `nomic-embed-text` on a local [Ollama](https://ollama.com) (`ollama pull nomic-embed-text`) | the documents' vectors |
+
+To embed with Google instead and leave Ollama out, replace the `embed` entry's `model:` with `gemini/gemini-embedding-001`, its `api_key:` with `os.environ/GOOGLE_API_KEY`, and drop its `api_base:`. A collection records its model and vector size (3072 here, 768 for nomic), so choose before `make ingest`; an existing stack needs `make reembed COLLECTION_NAME=docs`. Not yet judged on this project's documents: `make model-eval KIND=embedding` does.
+
+*A capped key for the app (optional).* The dev master key works as it is. To give the app its own key with a budget above the sum of every tenant's monthly cap, run this after step 3, then put the key it prints in `LITELLM_APP_KEY` and `OPENAI_API_KEY`:
+
+```bash
+export LITELLM_MASTER_KEY=sk-anything
+make litellm-key ARGS="create --max-budget 60000 --budget-duration 30d"
+make litellm-key ARGS="person-budget set --max-budget 1000 --budget-duration 1d"   # the default cap per person
+make litellm-key ARGS="person-budget info"
+```
+
+**3. Start everything.**
+
+```bash
+make up-all     # the stack behind the front door, observability, Caddy's CA, Mailpit, and the finance jobs
+```
+
+`make obs-down` and `make obs-up` stop and start observability alone.
+
+**4. Langfuse keys.** Open http://localhost:3000, sign up (the first account is yours), create an organization and a project, then *Settings, API Keys, Create*. Put the two keys in `.env` and run `make up-all` again.
+
+**5. Trust the certificate, then sign in.** The front door uses Caddy's own local CA, so the browser warns until it trusts it.
+
+```bash
+make front-door-trust   # macOS (asks for sudo) or Windows in Git Bash (as administrator); Linux prints the commands
+make demo-users         # every sign-in: organization, user, role, initial password
+```
+
+Quit the browser completely and open it again, then go to https://api.localhost:8443/, click *Sign in* and type the organization `ecorp`. Firefox keeps its own store: import `~/.cache/graph-agent-core-front-door/caddy-root.crt` there. A new machine, or a recreated Caddy volume, makes a new CA. To undo the trust, delete the certificate "Caddy Local Authority" in Keychain Access (macOS) or `certmgr.msc` (Windows).
+
+| User | Role | Does |
+|---|---|---|
+| `ethan` | none | chats with the agent and approves what the agent proposes in their own chat |
+| `lead` | `team-approver` | answers the pauses of runs the mail watcher or the daily check starts; the second person for a release |
+| `reader`, `outsider` | `team-reader`, none | read a team run; are refused it |
+
+**6. Load the demo and try it.**
+
+```bash
+make ingest                                      # the firm's documents the agent searches
+make finance-demo-files finance-demo-accounts    # the demo client's vendors and bills; the accounts each vendor was last paid on
+make finance-demo-drop                           # the files into the drop folder; a note beside each says what was read and what was left out
+make mail-demo SCENARIO=13                       # PayStream's "our bank account is changing" email starts a run, which holds its invoices
+```
+
+Open *Finance / Payment control* as `ethan` and ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Did we enter any bill twice?* · *Give me today's worklist.* Sign in as `lead` to answer the run the email started. Without the jobs and the mail, `make finance-load TENANT=ecorp` loads a seeded month straight into the ledger. The demo's files carry the problems in [the data section](#-the-data-its-problems-and-how-they-are-handled) below.
+
+**Where to look.** Logs, metrics and traces are in Grafana (`admin` / `admin`, skip the password change); `make up-all` starts them.
+
+| What | Where | Sign in |
+|---|---|---|
+| The agent | https://api.localhost:8443/ | `make demo-users` |
+| Logs, one request or thread | [Grafana logs](http://localhost:3300/d/agent-core-logs/agent-core-logs?from=now-6h&to=now&refresh=30s) | Grafana |
+| Metrics | [Grafana overview](http://localhost:3300/d/agent-core-overview/agent-core-overview?from=now-6h&to=now&refresh=30s) | Grafana |
+| Traces | [Grafana Explore, Tempo](http://localhost:3300/explore?schemaVersion=1&panes=%7B%22a%22%3A%7B%22datasource%22%3A%22tempo%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22tempo%22%2C%22uid%22%3A%22tempo%22%7D%2C%22queryType%22%3A%22traceql%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-1h%22%2C%22to%22%3A%22now%22%7D%7D%7D) | Grafana |
+| Alerts | http://localhost:9090/alerts | none |
+| What the model saw, per turn | http://localhost:3000 (Langfuse) | your account, step 4 |
+| Models, keys, spend | http://localhost:4000/ui (LiteLLM) | `admin` / `admin123`; master key `sk-anything` |
+| Vectors | http://localhost:6333/dashboard (Qdrant) | none |
+| The drop folder | http://localhost:9001/rustfs/console/ (RustFS, bucket `ingest-uploads`) | `minioadmin` / `minioadmin` |
+| The demo's mail | http://localhost:8025 (Mailpit) | none |
+
+Dev defaults, for a laptop only. `make demo-users` may print an "Add to .env" hint for the other example domains' mail scenarios; the finance demo does not need it.
+
+**Your own files, or running from source.** `make up` also adds the `fin_*` tables to an existing database (`make appdata-migrate` does only that). Without the app's containers: `AGENT_WORKER_DOMAINS=finance make agent-worker`, then `make web-build && make serve` (http://localhost:8000) or `AGENT_DOMAIN=finance make chat`. With no services at all, `pytest tests/domains/finance/test_the_demo_story.py -q` runs the whole story through the real use cases, and `python -m scripts.tools.finance_sample` scores the rules on a seeded month.
 
 | Command | What it does |
 |---|---|

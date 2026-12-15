@@ -22,8 +22,8 @@ finance-screen:  ## Screen a payment batch before it goes to the bank; writes no
 	python -m scripts.tools.finance_screen $(ARGS)
 finance-demo-files:  ## Write the demo client's vendors.csv and bills.csv (docs/DEMO.md): OUT=dir, default var/finance-demo
 	python -m scripts.tools.finance_demo files $(or $(OUT),var/finance-demo)
-finance-demo-accounts:  ## Record the accounts the demo vendors were last paid on, as a firm's payment history does (TENANT=maildemo); needs `make up`
-	python -m scripts.tools.finance_demo accounts --tenant $(or $(TENANT),maildemo)
+finance-demo-accounts:  ## Record the accounts the demo vendors were last paid on, as a firm's payment history does (TENANT=ecorp, the demo's tenant); needs `make up`
+	python -m scripts.tools.finance_demo accounts --tenant $(or $(TENANT),ecorp)
 finance-demo-bank:  ## The made-up bank: the statement for a payment run's file, plus any payment nobody asked for: ARGS='run.xml --day 2026-12-15 --out var/finance-demo/dec15.sta --outside "PayStream=1240.00=URGENT"'
 	python -m scripts.tools.finance_demo bank $(ARGS)
 finance-demo-drop:  ## Put the files in DIR (default var/finance-demo) into the drop folder's inbox, as the MinIO console would; needs `make up`
@@ -62,7 +62,11 @@ billing-inbox-sweep:  ## Delete applied/ignored webhook inbox rows older than BI
 budget-policy:  ## Per-tenant and per-person spend-limit overrides: ARGS="show --tenant acme --principal alice"
 	python -m scripts.tools.budget_policy $(ARGS)
 
-# Also sets the default per-person budget: ARGS="person-budget set --max-budget 1200".
+# `export LITELLM_MASTER_KEY=sk-anything` first (the dev master key). The first command mints the app's key (LITELLM_APP_KEY, and OPENAI_API_KEY for host processes): a budget above the
+# sum of every tenant's monthly cap. The second is the default per-person cap at the gateway.
+#   make litellm-key ARGS="create --max-budget 60000 --budget-duration 30d"
+#   make litellm-key ARGS="person-budget set --max-budget 1000 --budget-duration 1d"
+#   make litellm-key ARGS="person-budget info"
 litellm-key:  ## Mint or inspect the app's budget-capped LiteLLM key: LITELLM_MASTER_KEY=... ARGS="create --max-budget 8000"
 	python -m scripts.tools.litellm_key $(ARGS)
 

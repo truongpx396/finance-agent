@@ -47,14 +47,7 @@ The first row also runs the same story in a second, with no stack, and prints th
 
 ## Setup, once
 
-```bash
-make up-app && make front-door-up && make mail-demo-setup     # the stack, the front door, the demo's people and Mailpit (it prints MAIL_WATCH_* for .env)
-# in .env: MAIL_WATCH_TENANT=maildemo, ENABLED_DOMAINS=finance, SYSTEM_RUN_DOMAINS=finance (with SYSTEM_RUN_ROLES),
-#          FINANCE_PAYER_NAME="Orbitly", FINANCE_PAYER_ACCOUNTS=EUR=DE02120300000000202051, FINANCE_DROP_CURRENCY=EUR, FINANCE_DROP_FORMAT=de
-make ingest                                                  # the firm's own documents, four finance pages among them
-make finance-demo-files && make finance-demo-accounts        # the demo client's vendors and bills; the accounts each vendor was last paid on
-make finance-jobs-up                                         # the container: drop folder, mail watcher, daily check
-```
+The README's [Quickstart and demo](../README.md#-quickstart-and-demo) is the one setup, from a new machine: the venv, the few `.env` lines (the finance demo's `MAIL_WATCH_TENANT=ecorp`, `ENABLED_DOMAINS=finance`, `SYSTEM_RUN_*`, `FINANCE_PAYER_*` and `FINANCE_DROP_*` among them), `make up-all`, the browser's trust of Caddy's CA, `make demo-users` for the sign-ins, then `make ingest`, `make finance-demo-files finance-demo-accounts` and `make finance-demo-drop`.
 
 Open the web page (one domain: *Finance / Payment control*) and the RustFS console (http://localhost:9001/rustfs/console/, bucket `ingest-uploads`, the keys in `.env.example`).
 
