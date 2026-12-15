@@ -1,4 +1,4 @@
-"""The one-year test: what the rules do over a year of a company's own statements, scored against what its own people decided (docs/TOOL_PATTERNS.md 191, docs/FINANCE_CLOSE.md).
+"""The one-year test: what the rules do over a year of a company's own statements, scored against what its own people decided (docs/TOOL_PATTERNS.md 191, docs/FINANCE_CONTROL.md).
 
 A month of made-up data scores 1.00 and proves only that the rules still do what they were written to do. What settles whether they are right is a year of real files and the answers of the
 team that reconciled it by hand. This command is that measurement, and it needs no database:

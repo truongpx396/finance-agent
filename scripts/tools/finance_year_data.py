@@ -2,7 +2,7 @@
 
 `finance_year` reads these files back through the same readers and rules it would use on a real year, so the year-long test exercises what a pilot would: the formats, the footing of
 every statement, the joining of twelve of them end to end, and the matching over lines that cross month ends. It is synthetic and written by the same hand as the rules: a regression guard
-at the scale of a year, **not an accuracy claim** (docs/FINANCE_CLOSE.md). The real measurement is the same command over a company's own files and its own answers.
+at the scale of a year, **not an accuracy claim** (docs/FINANCE_CONTROL.md). The real measurement is the same command over a company's own files and its own answers.
 """
 import random
 from collections import defaultdict

@@ -1,6 +1,6 @@
 # The data: what comes in, what is kept, what goes out
 
-How a bookkeeping firm's payment data moves through the payment-control assistant: what arrives from outside and how often, what the system checks, what it keeps and who owns it, and what leaves. [FINANCE_CLOSE.md](FINANCE_CLOSE.md) says what is built piece by piece; [BRIEF.md](BRIEF.md) says why. What is not built is the last section.
+How a bookkeeping firm's payment data moves through the payment-control assistant: what arrives from outside and how often, what the system checks, what it keeps and who owns it, and what leaves. [FINANCE_CONTROL.md](FINANCE_CONTROL.md) says what is built piece by piece; [BRIEF.md](BRIEF.md) says why. What is not built is the last section.
 
 State of the code on 2026-12-14.
 
@@ -118,7 +118,7 @@ A file that went in moves to `done/<kind>/`, one that did not to `refused/<kind>
 
 ## Evidence on real files
 
-The statement readers ran on 22 MT940 and camt.053 files and 31 bank CSV exports other people published (pattern 191). The invoice loader ran on five Oracle payables reports, a QuickBooks-style file of 208 bills, 40 purchase bills with lakh digit grouping and 4,719 payment lines from five UK councils (pattern 192): where a number repeated across different amounts the file was refused, correctly. None is a customer's file.
+The statement readers ran on 22 MT940 and camt.053 files and 31 bank CSV exports other people published (pattern 191). The invoice loader ran on five Oracle payables reports, a QuickBooks-style file of 208 bills, 40 purchase bills with lakh digit grouping and 4,719 payment lines from five UK councils (pattern 192): where a number repeated across different amounts the file was refused, correctly. None is a customer's file. The demo's data uses the same layouts with problems added on purpose (missing values, duplicates, mixed formats, sources that disagree: [DEMO.md](DEMO.md)); what each run found is in [BRIEF_SOURCES.md](BRIEF_SOURCES.md#the-data-behind-the-demo).
 
 ## What a pilot needs from a customer
 

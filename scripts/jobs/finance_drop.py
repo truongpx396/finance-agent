@@ -1,4 +1,4 @@
-"""The finance drop folder: a file put in the object store under `<prefix>/inbox/<kind>/` is read, stored, told to the team and, when a run helps, a run is started (docs/FINANCE_CLOSE.md).
+"""The finance drop folder: a file put in the object store under `<prefix>/inbox/<kind>/` is read, stored, told to the team and, when a run helps, a run is started (docs/FINANCE_CONTROL.md).
 
 | folder        | what happens                                                                                                                              |
 |---------------|-------------------------------------------------------------------------------------------------------------------------------------------|

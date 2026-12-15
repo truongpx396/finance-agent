@@ -1,4 +1,4 @@
-"""Cron-callable start of the daily bank check (docs/FINANCE_CLOSE.md; playbook `daily-bank-check`, a skill of the finance domain).
+"""Cron-callable start of the daily bank check (docs/FINANCE_CONTROL.md; playbook `daily-bank-check`, a skill of the finance domain).
 
 The check is a system run like any other (specs/032): this job signs in as the same service account the mail watcher uses, once, and calls `POST /v1/system-runs` through the front
 door with the playbook's name and a reference, in the `finance` domain. The agent then reads the ledger through its own read-only tools, proposes holds on invoices entered twice, and

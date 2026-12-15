@@ -614,7 +614,7 @@ agent_mail_watch_runs_total = Counter(
 
 agent_finance_check_runs_total = Counter(
     "agent_finance_check_runs_total",
-    "Starts of the daily bank check (scripts/jobs/finance_daily_check.py, docs/FINANCE_CLOSE.md) by outcome, with the weekly review's words: `started` made the day's run, "
+    "Starts of the daily bank check (scripts/jobs/finance_daily_check.py, docs/FINANCE_CONTROL.md) by outcome, with the weekly review's words: `started` made the day's run, "
     "`already_started` found it (a rerun for the same day), `limit` was the tenant's cap on runs that wait for people, `forbidden` and `rejected` are a setting an operator must fix, "
     "`failed` did not get an answer from the API, `signin_refused` could not sign in, `not_configured` has no tenant or no service account",
     ["outcome"],
