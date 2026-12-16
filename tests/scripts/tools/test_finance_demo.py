@@ -205,3 +205,74 @@ def test_a_file_without_an_execution_day_is_refused_with_the_way_out(tmp_path):
 
     with pytest.raises(SystemExit, match="Give --day"):
         demo.main(["bank", str(run), "--out", str(tmp_path / "s.sta")])
+
+
+def test_the_bank_reads_the_one_run_file_in_the_outbox_when_none_is_named(tmp_path, monkeypatch):
+    """Demo step 5 said `run.xml: the file from the outbox`: a person opened the console, downloaded the run's file and saved it under that name, twice (5 and 5b)."""
+    from app.ports.outbound import storage
+    from tests.fakes.documents import InMemoryObjectStore
+
+    store = InMemoryObjectStore()
+    store.upload_bytes("finance-drop/outbox/run-abc.xml", _run_file(date(2026, 12, 17)))
+    store.upload_bytes("finance-drop/inbox/bills/bills.csv", b"not a run")
+    monkeypatch.setattr(demo, "wire", lambda: None)
+
+    with storage.object_store.overriding(store):
+        demo.main(["bank", "--out", str(tmp_path / "dec17.sta")])
+
+    statement = (tmp_path / "dec17.sta").read_text(encoding="utf-8")
+    assert "MARLOWE PRINT GMBH" in statement and "420,00" in statement, "the run's own payment is on the statement"
+    assert ":61:261217" in statement, "booked on the day the run's file asked for, read from the outbox's file"
+
+
+@pytest.mark.parametrize("keys", [[], ["finance-drop/outbox/run-a.xml", "finance-drop/outbox/run-b.xml"]])
+def test_the_bank_will_not_guess_between_no_run_file_or_several(keys, tmp_path, monkeypatch):
+    """The store lists names, not times: with two runs "the newest" is a coin toss, so it says which and asks for one by name."""
+    from app.ports.outbound import storage
+    from tests.fakes.documents import InMemoryObjectStore
+
+    store = InMemoryObjectStore()
+    for key in keys:
+        store.upload_bytes(key, _run_file(date(2026, 12, 17)))
+    monkeypatch.setattr(demo, "wire", lambda: None)
+
+    with storage.object_store.overriding(store), pytest.raises(SystemExit) as exit_info:
+        demo.main(["bank", "--out", str(tmp_path / "x.sta")])
+
+    assert "the outbox holds" in str(exit_info.value) and "name the file" in str(exit_info.value)
+    assert not (tmp_path / "x.sta").exists()
+
+
+def test_a_named_statement_is_dropped_alone_not_with_the_old_vendor_list_beside_it(tmp_path, monkeypatch):
+    """Demo step 5 said `make finance-demo-drop`, a whole folder: after the phone swap (1b) that sent `vendors.csv` again, with the phone from before the swap."""
+    from app.ports.outbound import storage
+    from tests.fakes.documents import InMemoryObjectStore
+
+    demo.main(["files", str(tmp_path)])
+    (tmp_path / "dec15.sta").write_text(":20:X\n", encoding="utf-8")
+    store = InMemoryObjectStore()
+    monkeypatch.setattr(demo, "wire", lambda: None)
+
+    with storage.object_store.overriding(store):
+        put = demo.drop_files(tmp_path / "dec15.sta")
+
+    assert put == ["finance-drop/inbox/statements/dec15.sta"] and list(store.objects) == put
+
+
+def test_the_statement_command_writes_one_statement_with_both_findings_and_drops_that_file_alone(tmp_path, monkeypatch):
+    """Demo steps 5 and 5b were two long `finance-demo-bank ARGS=...` lines, each with a drop of the whole folder. The second could not follow the first anyway: the books refuse a different
+    statement for an account and day they already hold, so both findings are on one."""
+    from app.ports.outbound import storage
+    from tests.fakes.documents import InMemoryObjectStore
+
+    store = InMemoryObjectStore()
+    store.upload_bytes("finance-drop/outbox/run-abc.xml", _run_file(date(2026, 12, 17)))
+    monkeypatch.setattr(demo, "wire", lambda: None)
+    out = tmp_path / "dec17.sta"
+
+    with storage.object_store.overriding(store):
+        demo.main(["statement", "--out", str(out)])
+
+    assert [key for key in store.objects if "/inbox/" in key] == ["finance-drop/inbox/statements/dec17.sta"]
+    statement = out.read_text(encoding="utf-8")
+    assert "URGENT" in statement and "NL91ABNA0417164300" in statement
