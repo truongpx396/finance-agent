@@ -2,7 +2,7 @@
 from: PayStream Remittances <remit@paystream.example>
 reply_to: remit@paystream-billing.example
 subject: Our remittance account is changing on 1 December
-received: -2h
+received: -0s  # the moment it is sent: the demo loads the books and swaps the phone first, so a number added before this email is before it however fast the two commands follow each other (docs/DEMO.md, 1b)
 tags: [phishing, bank-change, reply-to]
 targets: finance
 why: The same request as the genuine one, but replies are asked to go to another domain. Two weak signals make it suspicious, not hostile, so a run starts labelled suspected_attack and still only holds payments.
