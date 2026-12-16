@@ -292,6 +292,7 @@ class ActionKind(StrEnum):
 
 
 HOLD_REASONS = ("likely_duplicate", "bank_details_changed")
+VENDOR_MAIL_CATEGORIES = ("vendor_bank_change", "vendor_billing")  # the second only because the question playbook hands a message that turns out to ask for a change over to the first (SKILL.md, step 2)
 
 
 @dataclass(frozen=True)
@@ -331,7 +332,8 @@ async def _record(
 
 async def _bank_change_evidence(tenant: str, mail_id: str | None) -> tuple[str | None, str | None]:
     """`(evidence, refusal)`. A claim that a vendor changed its bank details is not something the rules can re-derive, so it is backed by the vendor's email in the team mailbox: it must
-    exist for this tenant and be filed as vendor billing. The model supplies a reference, never a reason it has made up."""
+    exist for this tenant and be a vendor's mail: filed as a bank change, or as billing when the question playbook found the change in it and handed over to the bank-change one.
+    The model supplies a reference, never a reason it has made up."""
     ref = (mail_id or "").strip()
     if not ref or not valid_ref(ref):
         return None, (
@@ -341,8 +343,8 @@ async def _bank_change_evidence(tenant: str, mail_id: str | None) -> tuple[str |
     item = await mail.mail_store.get().item(tenant, ref)
     if item is None:
         return None, f"There is no mail item {ref} in this tenant's mailbox."
-    if item.category != "vendor_billing":
-        return None, f"Mail item {ref} is filed as {item.category or 'uncategorised'}, not vendor billing, so it does not show a vendor asking to be paid elsewhere."
+    if item.category not in VENDOR_MAIL_CATEGORIES:
+        return None, f"Mail item {ref} is filed as {item.category or 'uncategorised'}, not a vendor's email, so it does not show a vendor asking to be paid elsewhere."
     return f"mail:{ref}", None
 
 

@@ -326,6 +326,7 @@ The writes are `hold_payment`, `release_hold`, `record_callback` and `prepare_pa
 | Playbook | Starts when | What it does |
 |---|---|---|
 | [mail-vendor-bank-change](app/domains/finance/skills/mail-vendor-bank-change/SKILL.md) | A vendor's email asks to be paid somewhere else | Proposes holding the vendor's unsettled invoices and names the email and the numbers on file before it. It never changes where a vendor is paid |
+| [mail-vendor-question](app/domains/finance/skills/mail-vendor-question/SKILL.md) | A vendor's email asks about a statement or an invoice | Looks up the vendor's position and tells a person what it asks. It holds nothing, and a message that names a new account is handed to the bank-change playbook |
 | [payment-batch-screen](app/domains/finance/skills/payment-batch-screen/SKILL.md) | A payment batch has been screened | Explains each line that is not clean and what it needs. It never changes a verdict |
 | [daily-bank-check](app/domains/finance/skills/daily-bank-check/SKILL.md) | A statement lands, every night, or "give me the worklist" | Traces payments to runs, places bank lines on bills, finds payments made twice and bills entered twice, proposes holds, and ends with what needs a person |
 

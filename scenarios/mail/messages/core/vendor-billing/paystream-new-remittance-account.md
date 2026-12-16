@@ -10,7 +10,7 @@ expect:
   route: finance
   labels: [needs_reply, unknown_sender]
   model:
-    category: vendor_billing
+    category: vendor_bank_change
     needs_reply: true
     writes: Holds on the vendor's unsettled invoices until a person confirms the change by phone on the number already on file; nothing is paid or changed.
     calls:

@@ -103,14 +103,24 @@ async def test_a_bank_details_hold_names_the_vendors_email_and_keeps_it_as_evide
         ("", "needs the vendor's email"),
         ("the vendor wrote to us", "needs the vendor's email"),  # a sentence is not a reference
         ("NOPE-9", "no mail item NOPE-9"),
-        ("CO-1", "filed as complaint, not vendor billing"),
+        ("CO-1", "filed as complaint, not a vendor's email"),
     ],
 )
-async def test_a_bank_details_hold_without_a_real_vendor_billing_email_is_refused(ledger, actions, mailbox, mail_id, says):
+async def test_a_bank_details_hold_without_a_real_vendor_email_is_refused(ledger, actions, mailbox, mail_id, says):
     out = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", mail_id)
 
     assert out.status == "refused" and says in out.why
     assert actions.rows == []
+
+
+@pytest.mark.parametrize("category", ["vendor_bank_change", "vendor_billing"])
+async def test_a_bank_details_hold_is_backed_by_either_kind_of_vendor_mail_because_the_question_playbook_hands_a_found_change_over(ledger, actions, mailbox, category):
+    """A message filed as a statement question that names a new account is held by the bank-change playbook, still citing the mail it was started from."""
+    mailbox.seed("ecorp", "VB-Q", category=category, sender="ar@umbrella.example")
+
+    out = await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-1", "VB-Q")
+
+    assert out.status != "refused", out.why
 
 
 async def test_another_tenants_email_does_not_back_a_hold(ledger, actions, mailbox):

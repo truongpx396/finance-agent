@@ -52,7 +52,7 @@ def mailbox(callbacks):
     """The team mailbox with one message the checks filed as vendor billing (`VB-1`) and one filed as a complaint (`CO-1`): what a bank-details hold may name, and what it may not.
     It brings an empty contact store: a bank-details hold reads the vendor's contacts to see whether they moved around the email (pattern 196)."""
     fake = InMemoryMailStore()
-    fake.seed("ecorp", "VB-1", category="vendor_billing", sender="billing@umbrella.example")
+    fake.seed("ecorp", "VB-1", category="vendor_bank_change", sender="billing@umbrella.example")
     fake.seed("ecorp", "CO-1", category="complaint")
     with mail_store.overriding(fake):
         yield fake
@@ -72,7 +72,7 @@ FIRST_LOAD = datetime(2026, 9, 1, tzinfo=UTC)
 @pytest.fixture
 async def phoned(ledger, mailbox, callbacks):
     """What lets a callback count (docs/TOOL_PATTERNS.md 196): Umbrella's phone on file since the first load of vendors, and the vendor's email `VB-1` received on 2026-12-10."""
-    mailbox.seed("ecorp", "VB-1", category="vendor_billing", sender="billing@umbrella.example", received_at=EMAIL_AT)
+    mailbox.seed("ecorp", "VB-1", category="vendor_bank_change", sender="billing@umbrella.example", received_at=EMAIL_AT)
     await callbacks.import_contacts("ecorp", {"umbrella": [("phone", "5550100")]}, FIRST_LOAD)
     return callbacks
 
