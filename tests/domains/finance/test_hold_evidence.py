@@ -56,7 +56,7 @@ async def test_an_invoice_that_was_never_held_has_no_record_and_another_tenants_
 
 
 async def test_the_csv_has_one_row_per_event_and_a_verdict_row_and_a_cell_a_spreadsheet_would_run_is_written_as_text(phoned, actions, mailbox):
-    mailbox.seed("ecorp", "VB-1", category="vendor_billing", sender="=HYPERLINK(\"http://evil.example\")@umbrella.example", received_at=EMAIL_AT)
+    mailbox.seed("ecorp", "VB-1", category="vendor_bank_change", sender="=HYPERLINK(\"http://evil.example\")@umbrella.example", received_at=EMAIL_AT)
     await held_called_and_released()
 
     text = await usecases.hold_evidence("ecorp", "ERP-9", "csv", NOW)
@@ -71,7 +71,7 @@ async def test_the_csv_has_one_row_per_event_and_a_verdict_row_and_a_cell_a_spre
 
 
 async def test_the_page_escapes_what_other_people_wrote_and_carries_no_script_or_outside_file(phoned, actions, mailbox):
-    mailbox.seed("ecorp", "VB-1", category="vendor_billing", sender="<script>alert(1)</script>@umbrella.example", received_at=EMAIL_AT)
+    mailbox.seed("ecorp", "VB-1", category="vendor_bank_change", sender="<script>alert(1)</script>@umbrella.example", received_at=EMAIL_AT)
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-hold", "VB-1")
     note = await usecases.record_callback("ecorp", "maya", "VB-1", "555-0100", '<img src=x onerror="steal()">', "tc-note", confirmed=True)
     assert note.status == "recorded"
@@ -95,7 +95,7 @@ async def test_a_hold_with_no_email_behind_it_still_has_a_page_and_no_numbers_li
 
 async def test_the_tool_is_read_only_frames_what_others_wrote_and_says_when_nothing_was_held(phoned, actions, mailbox):
     assert ACTION_TOOL_CAPABILITIES["get_hold_evidence"] == "read_only"
-    mailbox.seed("ecorp", "VB-1", category="vendor_billing", sender="ann@umbrella.example", received_at=EMAIL_AT)
+    mailbox.seed("ecorp", "VB-1", category="vendor_bank_change", sender="ann@umbrella.example", received_at=EMAIL_AT)
     await held_called_and_released()
 
     said = await _hold_evidence_impl("ERP-9", CTX)

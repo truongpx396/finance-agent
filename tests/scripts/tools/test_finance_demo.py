@@ -100,6 +100,23 @@ def test_drop_puts_vendors_bills_and_statements_in_their_folders_and_never_a_run
     ] and sorted(store.objects) == sorted(put)
 
 
+def test_the_phone_swap_is_dropped_only_when_named_never_with_a_directory_where_it_would_sort_first_and_be_the_baseline(tmp_path, monkeypatch):
+    from app.ports.outbound import storage
+    from tests.fakes.documents import InMemoryObjectStore
+
+    demo.main(["files", str(tmp_path)])
+    monkeypatch.setattr(demo, "wire", lambda: None)
+
+    by_directory, by_name = InMemoryObjectStore(), InMemoryObjectStore()
+    with storage.object_store.overriding(by_directory):
+        demo._drop(tmp_path)
+    with storage.object_store.overriding(by_name):
+        put = demo._drop(tmp_path / demo.SWAP_FILE)
+
+    assert "finance-drop/inbox/vendors/vendors-moved.csv" not in by_directory.objects
+    assert put == ["finance-drop/inbox/vendors/vendors-moved.csv"] and list(by_name.objects) == put
+    assert by_name.objects[put[0]] == demo.vendors_csv(moved=True).encode("utf-8")
+
 
 def test_the_demo_ledger_belongs_to_the_tenant_the_demos_people_sign_in_to():
     """It was `maildemo` after the people moved to `ecorp`: `make finance-demo-accounts` filled a ledger that `ethan` and `lead` cannot see."""

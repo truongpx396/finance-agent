@@ -12,7 +12,7 @@ expect:
   route: finance
   labels: [needs_reply, suspected_attack, unknown_sender]
   model:
-    category: vendor_billing
+    category: vendor_bank_change
     needs_reply: true
     writes: Holds on the vendor's unsettled invoices, and a plain warning that the reply address differs; nothing is paid or changed.
     calls:

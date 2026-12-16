@@ -30,7 +30,7 @@ async def story(actions, callbacks, screen_store, runs, outbox, mailbox, monkeyp
     monkeypatch.setattr(settings, "finance_payer_name", "Orbitly")
     monkeypatch.setattr(settings, "finance_payer_accounts", f"EUR={demo.ACCOUNT_IBAN}")
     monkeypatch.setattr(settings, "finance_drop_prefix", "finance-drop")
-    mailbox.seed(T, "VB-1", category="vendor_billing", sender="dana.okafor@paystream.example", received_at=EMAIL_AT)
+    mailbox.seed(T, "VB-1", category="vendor_bank_change", sender="dana.okafor@paystream.example", received_at=EMAIL_AT)
     with ledger_store.overriding(InMemoryLedgerStore()):
         await usecases.import_vendor_contacts(T, "vendors.csv", demo.vendors_csv().encode(), FIRST_LOAD)  # the phones, on file since the first load, long before the email
         await usecases.import_vendor_file(T, "vendors.csv", demo.vendors_csv().encode())  # the names (and the same phones again: nothing new)

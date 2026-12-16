@@ -7,7 +7,8 @@ A demo of a payment control needs a bank that pays what a run asked for and, onc
 - `bank RUN.xml --out statement.sta` reads the bank file a payment run wrote and writes the MT940 statement a bank would send for it: one money-out line per payment, carrying the run's reference in the
   remittance text and the payee's account as a real bank does, with each payee in the capitals a bank prints, plus any `--outside "Vendor=amount=memo"` payment nobody asked for, and, with `--redirect "Vendor=IBAN"`, a run payment that the bank
   sent to another account than the run asked for (the thing a name match cannot see). It foots by construction and the importer checks that it does.
-- `drop DIR` puts the files in the drop folder's inbox (the object store), where the finance jobs container picks them up; the MinIO console does the same by hand.
+- `drop PATH` puts the files in a directory (or the one file named) in the drop folder's inbox (the object store), where the finance jobs container picks them up; the console does the same by hand. The phone swap, `vendors-moved.csv`
+  (DEMO.md "1b"), is taken only when named (`make finance-demo-swap`): in a directory it would sort before `vendors.csv` and be the baseline, so the swap would never be seen.
 
 Nothing here is a bank, a vendor or a real account: the names, numbers and IBANs are invented (the IBANs are the published test numbers).
 """
@@ -25,6 +26,7 @@ from app.domains.finance.rules.payment_screen import normalize_account
 
 TENANT = "ecorp"  # the mail demo's tenant (scenarios/mail/personas.yaml, `organization`): the watcher, the finance jobs, the people and the ledger must agree
 CURRENCY = "EUR"
+SWAP_FILE = "vendors-moved.csv"  # the vendor list with PayStream's phone replaced: step 1b of the fraud, dropped on its own (the docstring says why)
 ACCOUNT_IBAN = "DE02120300000000202051"  # the client's own account, the one the demo pays from (FINANCE_PAYER_ACCOUNTS=EUR=DE02120300000000202051)
 
 # vendor, the name its bills carry, the names a bank may print, phone, email, the account it was last paid on
@@ -158,7 +160,7 @@ def redirect(payments: Sequence[Payment], entries: Sequence[str]) -> list[Paymen
 def _write_files(out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
-    for name, text in (("vendors.csv", vendors_csv()), ("bills.csv", bills_csv()), ("vendors-moved.csv", vendors_csv(moved=True))):
+    for name, text in (("vendors.csv", vendors_csv()), ("bills.csv", bills_csv()), (SWAP_FILE, vendors_csv(moved=True))):
         path = out_dir / name
         path.write_text(text, encoding="utf-8")
         written.append(path)
@@ -173,14 +175,16 @@ async def _accounts(tenant: str) -> int:
     return added
 
 
-def _drop(directory: Path) -> list[str]:
+def _drop(target: Path) -> list[str]:
     from app.ports.outbound import storage
 
     wire()
     store = storage.object_store.get()
     kinds = {"vendors.csv": "vendors", "bills.csv": "bills"}
+    if target.is_file():
+        kinds[SWAP_FILE] = "vendors"
     put = []
-    for path in sorted(directory.iterdir()):
+    for path in [target] if target.is_file() else sorted(target.iterdir()):
         kind = kinds.get(path.name) or ("statements" if path.suffix in {".sta", ".mt940"} else "batches" if path.name.startswith("batch") else None)  # a run's own bank file (`.xml`) is not dropped back as a batch
         if kind is None:
             continue
@@ -203,8 +207,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     bank.add_argument("--outside", action="append", default=[], help='a payment no run asked for: "Vendor=amount=memo" (repeatable)')
     bank.add_argument("--redirect", action="append", default=[], help='a run payment the bank sent to another account: "Vendor=IBAN" (repeatable)')
     bank.add_argument("--out", type=Path, required=True)
-    drop = sub.add_parser("drop", help="put the files in a directory into the drop folder's inbox (needs the object store)")
-    drop.add_argument("directory", type=Path)
+    drop = sub.add_parser("drop", help="put the files in a directory, or one named file, into the drop folder's inbox (needs the object store)")
+    drop.add_argument("path", type=Path)
     args = parser.parse_args(argv)
     if args.command == "files":
         print("\n".join(str(p) for p in _write_files(args.out_dir)))
@@ -215,7 +219,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         args.out.write_text(bank_statement(payments, day=args.day), encoding="utf-8")
         print(f"{args.out}: {len(payments)} payment(s) out, {sum(p[1] for p in payments)} {CURRENCY}")
     else:
-        print("\n".join(_drop(args.directory)) or "nothing to drop")
+        print("\n".join(_drop(args.path)) or "nothing to drop")
 
 
 if __name__ == "__main__":

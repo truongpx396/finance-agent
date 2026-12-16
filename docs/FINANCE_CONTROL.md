@@ -11,7 +11,7 @@ QuickBooks and Xero already match the easy bank lines and close the month; this 
 
 | When | Check | Built? |
 |---|---|---|
-| Before | A vendor's bank-change email holds its unpaid invoices (`skills/mail-vendor-bank-change/`) | Yes |
+| Before | A vendor's bank-change email holds its unpaid invoices (`skills/mail-vendor-bank-change/`); its statement or invoice question starts its own playbook, which holds nothing (`skills/mail-vendor-question/`) | Yes |
 | Before | An invoice entered twice: the later copy is held (`skills/daily-bank-check/`) | Yes |
 | Before | Releasing a bank-change hold needs a recorded callback, by a second person, to a number on file before the email (`record_callback`, `rules/callback.py`) | Yes |
 | At the run | The batch is screened: held or paid invoice, unknown payee, bad IBAN, changed account (`skills/payment-batch-screen/`) | Yes |

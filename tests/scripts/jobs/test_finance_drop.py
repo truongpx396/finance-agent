@@ -387,7 +387,7 @@ async def test_a_statement_whose_money_out_is_to_people_who_are_not_vendors_is_t
 async def test_a_vendor_list_that_moves_a_phone_while_a_bank_change_hold_is_open_says_so_by_count_and_names_the_vendor_only_beside_the_file(world):
     files, channel = world
     mailbox = InMemoryMailStore()
-    mailbox.seed("ecorp", "VB-1", category="vendor_billing", sender="billing@acme.example", received_at=NOW - timedelta(days=1))
+    mailbox.seed("ecorp", "VB-1", category="vendor_bank_change", sender="billing@acme.example", received_at=NOW - timedelta(days=1))
     put(files, "bills", "bills-us.csv", BILLS)
     put(files, "vendors", "first.csv", VENDORS)
     await run()

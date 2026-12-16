@@ -29,7 +29,7 @@ CUSTOMER = {"tenant": "ecorp", "principal": "cust-1", "claims": {"roles": ["cust
 @pytest.fixture
 async def world():
     mailbox, callbacks = InMemoryMailStore(), InMemoryCallbackStore()
-    mailbox.seed("ecorp", "VB-1", category="vendor_billing", sender="billing@umbrella.example", received_at=EMAIL_AT)
+    mailbox.seed("ecorp", "VB-1", category="vendor_bank_change", sender="billing@umbrella.example", received_at=EMAIL_AT)
     with ledger_store.overriding(InMemoryLedgerStore.seeded("ecorp")), action_store.overriding(InMemoryActionStore()), callback_store.overriding(callbacks), mail_store.overriding(mailbox):
         await callbacks.import_contacts("ecorp", {"umbrella": [("phone", "5550100")]}, FIRST_LOAD)
         yield callbacks
