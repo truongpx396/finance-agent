@@ -3,6 +3,7 @@
 What a model does in the demo (reads the email, sends the investigators out, explains) is not here and has not been rehearsed. What is here is everything that must be true under it: the files load, a forged
 "new bank details" email holds PayStream's invoices, a payment run leaves them out, a vendor who says it did not ask keeps the hold in place, a payment someone makes by hand anyway is found on the next
 statement, and the numbers on screen are the ones this prints."""
+import re
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -155,3 +156,75 @@ async def test_a_phone_swapped_before_the_forged_email_is_told_with_the_hold_and
     to_the_old = await confirm_by_phone(phone="+44 20 7946 0100", call="tc-2")
     assert to_the_new.status == "refused" and "too new" in to_the_new.why, "an hour old: the age rule already refuses it; the swap rule is what refuses one that waited (test_callback.py)"
     assert to_the_old.status == "recorded"
+
+
+# --- how the model names things (found walking the script on the hosted model) --------------------------------------------------------------------------------
+
+
+async def test_a_hold_named_by_the_number_the_row_printed_is_recorded_on_the_ledgers_id_and_not_refused_after_a_person_approved_it(story, actions):
+    """The rows read `INV-5001 (B-5001)`. The model passed `INV-5001`, the approver approved, and the tool said "There is no invoice INV-5001": a second approval, for nothing."""
+    outs = [await usecases.hold_payment(T, "finance-run", ref, "bank_details_changed", f"hold-{n}", "VB-1") for n, ref in enumerate(("INV-5001", "INV-5002", "5001"), start=1)]
+
+    assert [o.status for o in outs] == ["recorded"] * 3, [o.why for o in outs]
+    assert sorted(row.invoice_id for _, row, _, _ in actions.rows) == ["B-5001", "B-5002", "B-5003"], "the number 5001 is B-5003's own, written the other way from B-5001's"
+    assert [o.invoice.id for o in outs if o.invoice] == ["B-5001", "B-5002", "B-5003"]
+
+
+async def test_the_hold_is_the_same_hold_whichever_way_it_was_named_so_the_second_approval_round_records_nothing_new(story, actions):
+    first = await usecases.hold_payment(T, "finance-run", "INV-5001", "bank_details_changed", "hold-1", "VB-1")
+    again = await usecases.hold_payment(T, "finance-run", "B-5001", "bank_details_changed", "hold-2", "VB-1")
+
+    assert first.status == "recorded" and again.status == "already_recorded" and len(actions.rows) == 1
+
+
+async def test_a_reference_that_names_no_invoice_is_refused_with_how_an_id_looks_and_records_nothing(story, actions):
+    out = await usecases.hold_payment(T, "finance-run", "INV-9999", "bank_details_changed", "hold-1", "VB-1")
+
+    assert out.status == "refused" and "no invoice INV-9999" in out.why and "like B-5001" in out.why and actions.rows == []
+
+
+async def test_a_hold_is_released_and_its_evidence_read_by_the_number_as_well(story, actions):
+    await usecases.hold_payment(T, "finance-run", "5001", "likely_duplicate", "hold-1")
+
+    evidence = await usecases.hold_evidence(T, "5001", "text", RUN_DAY)
+    released = await usecases.release_hold(T, "maya", "5001", "it is a copy a person checked: the vendor sent two")
+
+    assert evidence is not None and "B-5003" in evidence
+    assert released.status == "released" and released.invoice_id == "B-5003"
+
+
+async def test_a_run_asked_for_by_the_invoices_numbers_pays_those_invoices(story, outbox):
+    out = await usecases.prepare_run(T, "controller", ["INV-7710", "B-3302"], None, now=RUN_DAY)
+
+    assert out.status == "prepared" and sorted(ln.invoice_id for ln in out.lines) == ["B-3302", "B-7710"] and out.left_out == ()
+
+
+async def test_a_day_that_matches_no_bill_is_said_to_match_no_bill_and_not_that_the_screen_refused_them(story, outbox):
+    """With 2024 for the year the run found nothing due, and said "Nothing passed the screen": the agent then proposed the same call again."""
+    out = await usecases.prepare_run(T, "controller", [], date(2024, 12, 15), now=RUN_DAY)
+
+    assert out.status == "nothing_to_pay" and out.why.startswith("No open bill is due on or before 2024-12-15") and "screen" in out.why and outbox.objects == {}
+
+
+async def test_the_run_tool_reads_fifteen_december_as_this_years_and_the_card_says_which_day_it_will_read(story, outbox):
+    from app.domains.finance.action_tools import _prepare_payment_run_impl
+    from app.domains.finance.domain import FINANCE_DOMAIN_PLUGIN
+
+    await hold_paystream()
+    said = await _prepare_payment_run_impl(None, "12-15", {"tenant": T, "principal": "controller", "claims": {}}, today=date(2026, 12, 16))
+    card = FINANCE_DOMAIN_PLUGIN.tool_display()["prepare_payment_run"].describe({"due_by": "12-15"})
+
+    assert said.startswith("Prepared payment run") and "2,720.00 EUR" in said
+    assert card is not None and re.search(r"on or before \d{4}-12-15\b", card.text), "the approver reads a whole day, not the model's 12-15"
+    assert any(label == "Due by" and re.fullmatch(r"\d{4}-12-15", value) for label, value in card.fields)
+
+
+def test_the_hold_card_labels_the_email_as_a_reference_not_as_an_address():
+    """The card showed `mp95d29c46...` under "Vendor's email": an approver could read a mail id as the sender's address."""
+    from app.domains.finance.domain import FINANCE_DOMAIN_PLUGIN
+
+    card = FINANCE_DOMAIN_PLUGIN.tool_display()["hold_payment"].describe({"invoice_id": "B-5001", "reason": "bank_details_changed", "mail_id": "mp95d29c4661863abfeecea83998041e"})
+
+    assert card is not None
+    assert ("Vendor's email (reference)", "mp95d29c4661863abfeecea83998041e") in card.fields
+    assert not any(label == "Vendor's email" for label, _ in card.fields)
