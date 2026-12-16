@@ -25,7 +25,7 @@ async def test_a_tenant_with_nothing_recorded_has_no_holds_no_run_and_no_bank_ch
     assert got.holds == () and got.last_run is None and got.bank_check is None
 
 
-async def test_an_open_hold_shows_its_age_and_the_step_it_waits_at_and_moves_on_when_the_call_is_recorded(phoned, actions):
+async def test_an_open_hold_shows_its_age_and_the_step_it_waits_at_and_moves_on_when_the_call_is_recorded(phoned, actions, runs):
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-hold", "VB-1")
     await usecases.hold_payment("ecorp", "controller", "ERP-115", "likely_duplicate", "call-dup")
 
@@ -39,7 +39,7 @@ async def test_an_open_hold_shows_its_age_and_the_step_it_waits_at_and_moves_on_
     assert [(h.invoice_id, h.stage) for h in after.holds] == [("ERP-9", "ready_to_release"), ("ERP-115", "review")] and "other than maya" in after.holds[0].next_step
 
 
-async def test_a_released_hold_leaves_the_overview_and_one_tenants_holds_are_not_anothers(phoned, actions):
+async def test_a_released_hold_leaves_the_overview_and_one_tenants_holds_are_not_anothers(phoned, actions, runs):
     await usecases.hold_payment("ecorp", "controller", "ERP-9", "bank_details_changed", "call-hold", "VB-1")
     await confirm_by_phone(by="maya")
     await usecases.release_hold("ecorp", "sam", "ERP-9", "the vendor confirmed by phone")
