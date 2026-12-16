@@ -4,7 +4,7 @@ The people live in Casdoor's init file, in two writers' hands: `front-door-boots
 `outsider`, the service account). A person who wanted to sign in had to run both and read two outputs. This reads the one file and lists everyone with the role each holds.
 The file is the user's own (mode 0600, under their home); the service account's password stays out of the table, as it does in the demo's own output: the watcher is
 handed it, nobody signs in as it. The finance jobs container is the exception that needs the login in `.env` (it starts the bank check after a statement and the mail runs), so the
-output ends with the two lines to add and a command that reads the password from the file; the tool still never prints it.
+output ends by naming `make finance-jobs-login`, which copies it there (scripts/tools/finance_login.py); this tool still never prints it.
 """
 import argparse
 import json
@@ -46,17 +46,14 @@ def render(people: list[tuple[str, str, str, str]]) -> str:
     return "\n".join(lines)
 
 
-def jobs_login(people: list[tuple[str, str, str, str]], file: Path) -> str:
-    """The `.env` lines the finance jobs container needs to sign in as the first service account (ecorp's, the finance demo's tenant), or "" when there is none. The password is read by the
-    command, never printed here. Without these the container read a dropped statement, told the team "a bank check was started", and could not start it (found walking docs/DEMO.md)."""
-    accounts = [(org, user) for org, user, _roles, password in people if not password]
-    if not accounts:
+def jobs_login(people: list[tuple[str, str, str, str]]) -> str:
+    """What to run so the finance jobs container can sign in as the service account, or "" when there is none. Without the login the container read a dropped statement, told the team
+    "a bank check was started", and could not start it (found walking docs/DEMO.md). The password is never printed here, and no longer read by hand: that command is `make finance-jobs-login`."""
+    if not any(not password for _org, _user, _roles, password in people):
         return ""
-    org, user = accounts[0]
-    read = f"python -c \"import json;print(next(u['password'] for u in json.load(open('{file}'))['users'] if u['owner']=='{org}' and u['name']=='{user}'))\""
     return (
         "\nThe finance jobs container signs in as the service account to start the bank check after a statement and the mail runs; without it a statement is read and told but no check starts.\n"
-        f"Add to .env, then `make up-all`:\n  MAIL_WATCH_USERNAME={user}\n  MAIL_WATCH_PASSWORD=<its initial password, which is not printed here; to read it from your own file: {read}>"
+        "Run `make finance-jobs-login`: it puts MAIL_WATCH_USERNAME and MAIL_WATCH_PASSWORD into .env from your own file (the password is not shown) and starts the container with them."
     )
 
 
@@ -72,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Sign in at {SIGN_IN_URL}: type the organization, then the user and password Casdoor asks for.\n")
     print(render(people))
     print("\nThese are INITIAL passwords: a person who changed theirs keeps the new one. A person with an `*-approver` role answers the team's runs; one with no role works in their own chats.")
-    if login := jobs_login(people, file):
+    if login := jobs_login(people):
         print(login)
     return 0
 

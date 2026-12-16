@@ -48,7 +48,7 @@ The first row also runs the same story in a second, with no stack, and prints th
 
 ## Setup, once
 
-The README's [Quickstart and demo](../README.md#-quickstart-and-demo) is the one setup, from a new machine: the venv, the few `.env` lines (the finance demo's `MAIL_WATCH_TENANT=ecorp`, `ENABLED_DOMAINS=finance`, `SYSTEM_RUN_*`, `FINANCE_PAYER_*` and `FINANCE_DROP_*` among them), `make up-all`, the browser's trust of Caddy's CA, `make demo-users` for the sign-ins, then `make ingest`, `make index-skills` (the playbooks, found by what a person asks), `make finance-demo-files finance-demo-drop`, and, once the jobs container has read them (the inbox is empty, about ten seconds), `make finance-demo-accounts`: the accounts are refused for a vendor the books do not have yet.
+The README's [Quickstart and demo](../README.md#-quickstart-and-demo) is the one setup, from a new machine: the venv, the few `.env` lines (the finance demo's `MAIL_WATCH_TENANT=ecorp`, `ENABLED_DOMAINS=finance`, `SYSTEM_RUN_*`, `FINANCE_PAYER_*` and `FINANCE_DROP_*` among them), `make up-all`, the browser's trust of Caddy's CA, `make demo-users` for the sign-ins and `make finance-jobs-login` for the service account's login in `.env`, then `make ingest`, `make index-skills` (the playbooks, found by what a person asks), `make finance-demo-files finance-demo-drop`, and, once the jobs container has read them (the inbox is empty, about ten seconds), `make finance-demo-accounts`: the accounts are refused for a vendor the books do not have yet.
 
 Open the web page (one domain: *Finance / Payment control*) and the RustFS console (http://localhost:9001/rustfs/console/, bucket `ingest-uploads`, the keys in `.env.example`).
 

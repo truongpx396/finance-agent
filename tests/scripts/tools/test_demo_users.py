@@ -65,7 +65,7 @@ def test_no_file_says_what_to_run_and_fails(tmp_path, capsys):
     assert "make up-all" in capsys.readouterr().err
 
 
-def test_the_output_ends_with_the_two_env_lines_the_jobs_container_needs_and_still_never_prints_the_password(tmp_path, capsys):
+def test_the_output_ends_by_naming_the_command_that_sets_the_jobs_login_and_still_never_prints_the_password(tmp_path, capsys):
     """The jobs container read a dropped statement, told the team "a bank check was started" and could not sign in to start it: nothing in the setup said it needed the service account's login."""
     directory = _file(
         tmp_path,
@@ -76,8 +76,8 @@ def test_the_output_ends_with_the_two_env_lines_the_jobs_container_needs_and_sti
     demo_users.main(["--init-data-dir", directory])
 
     out = capsys.readouterr().out
-    assert "MAIL_WATCH_USERNAME=mail-watcher" in out and "MAIL_WATCH_PASSWORD=" in out and "make up-all" in out
-    assert "u['owner']=='ecorp'" in out, "the finance demo's tenant, not the mail demo's"
+    assert "make finance-jobs-login" in out and "MAIL_WATCH_USERNAME" in out and "MAIL_WATCH_PASSWORD" in out
+    assert "python -c" not in out, "nothing for the person to paste: the command writes the lines itself"
     assert "secret-watcher" not in out and "other-secret" not in out
 
 

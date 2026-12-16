@@ -215,7 +215,7 @@ async def _start(tenant: str, starter: RunStarter | None, outcome: Outcome) -> N
         result = await starter.start(domain=DOMAIN, playbook=playbook, ref=ref, labels=(), autonomous=False)  # every hold waits for an approver: no autonomy is asked
     except SignInRefusedError:
         logger.warning("finance_drop_signin_refused", extra={"playbook": playbook})
-        await _not_started(tenant, playbook, "the service account could not sign in (this container has no MAIL_WATCH_USERNAME and MAIL_WATCH_PASSWORD, or they are wrong; `make demo-users` prints them).")
+        await _not_started(tenant, playbook, "the service account could not sign in (this container has no MAIL_WATCH_USERNAME and MAIL_WATCH_PASSWORD, or they are wrong; `make finance-jobs-login` sets them).")
         return
     except Exception as exc:  # noqa: BLE001 - the file is already stored and told: a run that cannot start (the front door is down) must not turn it into a failed file and a retry. The team is told it was not started.
         logger.warning("finance_drop_run_not_started", extra={"playbook": playbook, "error_class": type(exc).__name__})
