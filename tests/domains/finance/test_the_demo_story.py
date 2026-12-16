@@ -144,6 +144,23 @@ async def test_a_run_payment_the_bank_sent_to_another_account_is_found_even_thou
     assert [t.payment.line.invoice_id for t in got.trace.traced] == ["B-3302"] and got.trace.problems == 1
 
 
+async def test_the_one_statement_the_demo_drops_carries_both_findings_and_the_run_still_traces_its_clean_payment(story, outbox):
+    """`make finance-demo-statement` (steps 5 and 5b): a payment made by hand and a run payment sent elsewhere, on one statement, because the books refuse a second one for the same day."""
+    await hold_paystream()
+    prepared = await usecases.prepare_run(T, "controller", [], date(2026, 12, 15), now=RUN_DAY)
+    payments = demo.redirect(demo.payments_of_run(outbox.objects[prepared.file_key]), [demo.REDIRECTED_PAYMENT]) + demo.parse_outside([demo.OUTSIDE_PAYMENT])
+
+    checked, _ = await usecases.import_statement_file(T, "dec15.sta", demo.bank_statement(payments, day=date(2026, 12, 15)).encode())
+    got = await usecases.trace_period(T, date(2026, 12, 15), date(2026, 12, 15))
+
+    assert checked.ok and got.money_out == 3
+    assert [t.payment.line.invoice_id for t in got.trace.traced] == ["B-3302"]
+    assert [(t.payment.line.invoice_id, t.bank.counterparty_account) for t in got.trace.redirected] == [("B-7710", "NL91ABNA0417164300")]
+    assert [(ln.counterparty, str(ln.amount)) for ln in got.trace.outside] == [("PAYSTREAM", "1240.00")]
+    assert [ln.id for ln in got.trace.outside] == ["20261215-0003"] and [t.bank.id for t in got.trace.redirected] == ["20261215-0002"], "the line ids docs/DEMO.md shows"
+    assert got.trace.problems == 2
+
+
 async def test_a_phone_swapped_before_the_forged_email_is_told_with_the_hold_and_only_the_number_from_before_can_be_called(story):
     """Demo step 1b: `vendors-moved.csv` is dropped, then the email arrives. The new number is PayStream's own reply line as far as the books can tell; it is the first step of the fraud."""
     moved = await usecases.import_vendor_contacts(T, "vendors-moved.csv", demo.vendors_csv(moved=True).encode(), EMAIL_AT - timedelta(hours=1))

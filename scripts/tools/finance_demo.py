@@ -4,9 +4,10 @@ A demo of a payment control needs a bank that pays what a run asked for and, onc
 
 - `files OUT_DIR` writes the vendor list and the bill export for the demo client (three vendors, PayStream among them: the vendor the mail demo's "we are changing our bank account" email is from; the bill export is shaped like a real one, read with FINANCE_DROP_FORMAT=de).
 - `accounts --tenant T` records the accounts those vendors were last paid on (what a firm's payment history gives; an operator's act, never the agent's).
-- `bank RUN.xml --out statement.sta` reads the bank file a payment run wrote and writes the MT940 statement a bank would send for it: one money-out line per payment, carrying the run's reference in the
+- `bank [RUN.xml] --out statement.sta` reads the bank file a payment run wrote (left out: the one run in the drop folder's outbox) and writes the MT940 statement a bank would send for it: one money-out line per payment, carrying the run's reference in the
   remittance text and the payee's account as a real bank does, with each payee in the capitals a bank prints, plus any `--outside "Vendor=amount=memo"` payment nobody asked for, and, with `--redirect "Vendor=IBAN"`, a run payment that the bank
   sent to another account than the run asked for (the thing a name match cannot see). It foots by construction and the importer checks that it does.
+- `statement` is `bank` then `drop` for demo steps 5 and 5b: the statement for the run in the outbox, with the payment nobody asked for and one of the run's payments sent to another account, dropped alone. One statement, because the books refuse a second, different one for the same account and day.
 - `drop PATH` puts the files in a directory (or the one file named) in the drop folder's inbox (the object store), where the finance jobs container picks them up; the console does the same by hand. The phone swap, `vendors-moved.csv`
   (DEMO.md "1b"), is taken only when named (`make finance-demo-swap`): in a directory it would sort before `vendors.csv` and be the baseline, so the swap would never be seen.
 
@@ -49,6 +50,9 @@ BILLS = (
 # What a real export adds around the bills: a title above the header, a voided bill and a total line among the rows.
 VOIDED = ("B-4999", "Marlowe Print", "INV-4999", "310.00", "2026-11-26", "", "Voided")
 LAST_PAID = date(2026, 10, 15)
+OUTSIDE_PAYMENT = "PayStream=1240.00=URGENT"  # step 5: someone paid PayStream by hand anyway
+REDIRECTED_PAYMENT = "Marlowe Print=NL91ABNA0417164300"  # step 5b: the run's name and amount, another account (on the same statement as step 5's)
+STATEMENT_FILE = Path("var/finance-demo/dec15.sta")  # only a name: the bank books on the day the run's file asked for
 
 
 # The vendor list again, with PayStream's phone replaced: dropped before the forged email, it is the first step of the fraud (docs/DEMO.md, "1b"; pattern 196).
@@ -188,6 +192,32 @@ async def record_accounts(tenant: str) -> tuple[int, list[str]]:
     return await usecases.import_vendor_accounts(tenant, accounts())
 
 
+def outbox_run_file() -> bytes:
+    """The payment run's bank file, read from the drop folder's outbox, so the step after the run needs no download from the console. Exactly one: the store lists names and not times,
+    so with several runs "the newest" would be a guess (`make finance-reset` empties the outbox, and a walk prepares one run)."""
+    from app.ports.outbound import storage
+
+    wire()
+    store = storage.object_store.get()
+    keys = [key for key in store.list_keys(f"{settings.finance_drop_prefix.strip('/')}/outbox/") if key.endswith(".xml")]
+    if len(keys) != 1:
+        found = "no run file" if not keys else f"{len(keys)} run files ({', '.join(sorted(keys))})"
+        raise SystemExit(f"the outbox holds {found}: prepare the payment run first (demo step 3), or name the file to use as the first argument.")
+    return store.download_bytes(keys[0])
+
+
+def write_statement(raw: bytes, out: Path, *, day: date | None, outside: Sequence[str], redirects: Sequence[str]) -> str:
+    """The statement a bank would send for the run in `raw`, written to `out`: the run's payments, a payment sent to another account for each `redirects`, one nobody asked for for each `outside`."""
+    try:
+        booked = day or execution_day(raw)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    payments = redirect(payments_of_run(raw), redirects) + parse_outside(outside)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(bank_statement(payments, day=booked), encoding="utf-8")
+    return f"{out}: {len(payments)} payment(s) out, {sum(p[1] for p in payments)} {CURRENCY}, booked on {booked}"
+
+
 def drop_files(target: Path) -> list[str]:
     from app.ports.outbound import storage
 
@@ -215,11 +245,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     acc = sub.add_parser("accounts", help="record the accounts the demo vendors were last paid on (needs Postgres)")
     acc.add_argument("--tenant", default=TENANT)
     bank = sub.add_parser("bank", help="write the statement a bank would send for a payment run, plus any payment nobody asked for")
-    bank.add_argument("run_file", type=Path, help="the bank file a payment run wrote (pain.001)")
+    bank.add_argument("run_file", type=Path, nargs="?", help="the bank file a payment run wrote (pain.001); left out, the one run in the drop folder's outbox")
     bank.add_argument("--day", type=date.fromisoformat, help="the day the bank booked it, YYYY-MM-DD (default: the day the run's file asked the bank to execute it)")
     bank.add_argument("--outside", action="append", default=[], help='a payment no run asked for: "Vendor=amount=memo" (repeatable)')
     bank.add_argument("--redirect", action="append", default=[], help='a run payment the bank sent to another account: "Vendor=IBAN" (repeatable)')
     bank.add_argument("--out", type=Path, required=True)
+    statement = sub.add_parser("statement", help="demo step 5: the statement for the run in the outbox with both findings on it, written and dropped into the inbox")
+    statement.add_argument("--out", type=Path, default=STATEMENT_FILE)
     drop = sub.add_parser("drop", help="put the files in a directory, or one named file, into the drop folder's inbox (needs the object store)")
     drop.add_argument("path", type=Path)
     args = parser.parse_args(argv)
@@ -231,14 +263,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         if refused:
             raise SystemExit("refused: " + "; ".join(refused) + "\nThe vendors come with the vendor list: `make finance-demo-drop`, wait until the drop folder's inbox is empty (about ten seconds), then run this again.")
     elif args.command == "bank":
-        raw = args.run_file.read_bytes()
-        try:
-            day = args.day or execution_day(raw)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from exc
-        payments = redirect(payments_of_run(raw), args.redirect) + parse_outside(args.outside)
-        args.out.write_text(bank_statement(payments, day=day), encoding="utf-8")
-        print(f"{args.out}: {len(payments)} payment(s) out, {sum(p[1] for p in payments)} {CURRENCY}, booked on {day}")
+        raw = args.run_file.read_bytes() if args.run_file else outbox_run_file()
+        print(write_statement(raw, args.out, day=args.day, outside=args.outside, redirects=args.redirect))
+    elif args.command == "statement":
+        # Demo steps 5 and 5b in one statement: a bank does not restate a day it has closed (the store refuses other balances for the same account and day), so the two findings cannot be two statements.
+        # Only that file goes into the inbox: a whole folder would send the old vendors.csv again, with the phone from before step 1b.
+        print(write_statement(outbox_run_file(), args.out, day=None, outside=[OUTSIDE_PAYMENT], redirects=[REDIRECTED_PAYMENT]))
+        print("\n".join(drop_files(args.out)))
     else:
         print("\n".join(drop_files(args.path)) or "nothing to drop")
 

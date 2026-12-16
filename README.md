@@ -88,9 +88,9 @@ Everything arrives as files a person drops in a folder, plus a read-only mailbox
 
 ## 🚀 Quickstart and demo
 
-The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo is started by events (an email, a bank file, a person's question), not commands; what runs in what order, and what has and has not been checked, is [docs/DEMO.md](docs/DEMO.md).
+The one-page brief is [docs/BRIEF.md](docs/BRIEF.md). The demo, step by step (what to run or type, what for, what to expect), is [docs/DEMO.md](docs/DEMO.md); what has and has not been checked, and the data's planted problems, are in [docs/DEMO_REFERENCE.md](docs/DEMO_REFERENCE.md).
 
-**Needs:** Docker with Compose, Python 3.13, `openssl`, and a free [Google AI Studio key](https://aistudio.google.com/app/apikey). From a new machine to the finance agent, in order:
+**Needs:** Docker with Compose, Python 3.13, `openssl`, a free [Google AI Studio key](https://aistudio.google.com/app/apikey), and a native [Ollama](https://ollama.com) with `ollama pull nomic-embed-text` (the documents' vectors; the *Optional* box says how to use Google's instead). From a new machine to the finance agent, in order:
 
 **1. Python environment.** The make targets call `python`, so activate the venv in every new terminal.
 
@@ -121,7 +121,52 @@ FINANCE_DROP_FORMAT=de
 HINTS_ENABLED=true                   # an open page learns a turn started, so it stops polling
 ```
 
-One value per line: a trailing comma or space becomes part of the value. Optional, raising the limits (defaults: 100000 tokens and $2 a turn, $200 a tenant a day, no monthly cap):
+One value per line: a trailing comma or space becomes part of the value. Models, spend limits and a capped key are in the *Optional* box after step 6.
+
+**3. Start everything.**
+
+```bash
+make up-all     # the stack behind the front door, observability, Caddy's CA, Mailpit, and the finance jobs
+```
+
+`make obs-down` and `make obs-up` stop and start observability alone.
+
+**4. Langfuse keys.** Open http://localhost:3000, sign up (the first account is yours), create an organization and a project, then *Settings, API Keys, Create*. Put the two keys in `.env` and run `make up-all` again.
+
+**5. Trust the certificate, then sign in.** The front door uses Caddy's own local CA, so the browser warns until it trusts it.
+
+```bash
+make front-door-trust   # macOS (asks for sudo) or Windows in Git Bash (as administrator); Linux prints the commands
+make demo-users         # every sign-in: organization, user, role, initial password
+make finance-jobs-login # the service account's login into .env, and the finance jobs started with it
+```
+
+`make finance-jobs-login` puts the service account's login into `.env` (`MAIL_WATCH_USERNAME`, `MAIL_WATCH_PASSWORD`: the setup made them, and the password is kept only in Casdoor's init file under `~/.cache/graph-agent-core-front-door/`) line by line, never printing the password, and starts the finance jobs with it. Without it a dropped statement is still read and told, but the bank check it should start is not started, and the team channel says so. Re-run it any time; `ARGS=--dry-run` says what it would change.
+
+Quit the browser completely and open it again, then go to https://api.localhost:8443/, click *Sign in* and type the organization `ecorp`. Firefox keeps its own store: import `~/.cache/graph-agent-core-front-door/caddy-root.crt` there. A new machine, or a recreated Caddy volume, makes a new CA. To undo the trust, delete the certificate "Caddy Local Authority" in Keychain Access (macOS) or `certmgr.msc` (Windows).
+
+| User | Role | Does |
+|---|---|---|
+| `ethan` | none | chats with the agent and approves what the agent proposes in their own chat |
+| `lead` | `team-approver` | answers the pauses of runs the mail watcher or the daily check starts; the second person for a release |
+| `reader`, `outsider` | `team-reader`, none | read a team run; are refused it |
+
+**6. Load the demo's books.**
+
+```bash
+make ingest              # the firm's documents the agent searches
+make index-skills        # the playbooks the agent searches by what a person asks ("give me the worklist" finds daily-bank-check)
+make finance-reset       # the demo client's books: vendors and bills dropped, read by the jobs container (about ten seconds), then each vendor's last-paid account
+```
+
+That is the setup. Sign in as `ethan` at https://api.localhost:8443/, open *Finance / Payment control* and follow [docs/DEMO.md](docs/DEMO.md) from step 1b: each step says what to run or type, what for, and what to expect. The demo's files carry the problems in [the data section](#-the-data-its-problems-and-how-they-are-handled) below.
+
+`make finance-reset` is also the way back: from any step it clears the ledger, the conversations, the notices, the demo's mail and the drop folder, and loads the books again, so the next walk starts where this one did (`ARGS=--dry-run` counts first). Without the jobs and the mail, `make finance-load TENANT=ecorp` loads a seeded month straight into the ledger.
+
+<details>
+<summary><b>Optional: models, spend limits, a capped key</b></summary>
+
+*Spend limits.* Raise them if you hit one (defaults: 100000 tokens and $2 a turn, $200 a tenant a day, no monthly cap):
 
 ```bash
 MAX_TOKENS_PER_TURN=200000
@@ -143,7 +188,7 @@ MAX_COST_USD_PER_PRINCIPAL_PER_MONTH=10000
 
 To embed with Google instead and leave Ollama out, replace the `embed` entry's `model:` with `gemini/gemini-embedding-001`, its `api_key:` with `os.environ/GOOGLE_API_KEY`, and drop its `api_base:`. A collection records its model and vector size (3072 here, 768 for nomic), so choose before `make ingest`; an existing stack needs `make reembed COLLECTION_NAME=docs`. Not yet judged on this project's documents: `make model-eval KIND=embedding` does.
 
-*A capped key for the app (optional).* The dev master key works as it is. To give the app its own key with a budget above the sum of every tenant's monthly cap, run this after step 3, then put the key it prints in `LITELLM_APP_KEY` and `OPENAI_API_KEY`:
+*A capped key for the app.* The dev master key works as it is. To give the app its own key with a budget above the sum of every tenant's monthly cap, run this after step 3, then put the key it prints in `LITELLM_APP_KEY` and `OPENAI_API_KEY`:
 
 ```bash
 export LITELLM_MASTER_KEY=sk-anything
@@ -152,47 +197,7 @@ make litellm-key ARGS="person-budget set --max-budget 1000 --budget-duration 1d"
 make litellm-key ARGS="person-budget info"
 ```
 
-**3. Start everything.**
-
-```bash
-make up-all     # the stack behind the front door, observability, Caddy's CA, Mailpit, and the finance jobs
-```
-
-`make obs-down` and `make obs-up` stop and start observability alone.
-
-**4. Langfuse keys.** Open http://localhost:3000, sign up (the first account is yours), create an organization and a project, then *Settings, API Keys, Create*. Put the two keys in `.env` and run `make up-all` again.
-
-**5. Trust the certificate, then sign in.** The front door uses Caddy's own local CA, so the browser warns until it trusts it.
-
-```bash
-make front-door-trust   # macOS (asks for sudo) or Windows in Git Bash (as administrator); Linux prints the commands
-make demo-users         # every sign-in: organization, user, role, initial password
-make finance-jobs-login # the service account's login into .env, and the finance jobs started with it
-```
-
-The finance jobs container starts the bank check after a statement, and the mail runs, as a service account, so it needs that account's login in `.env` (`MAIL_WATCH_USERNAME`, `MAIL_WATCH_PASSWORD`). You don't choose the values: the front door's setup made them, and the password lives only in Casdoor's init file under `~/.cache/graph-agent-core-front-door/`. `make finance-jobs-login` copies the login into `.env`, line by line (it replaces empty lines, adds missing ones, never prints the password), and starts the container with it; run it again whenever you like, `ARGS=--dry-run` says what it would change. Without it a dropped statement is still read and told, and the team channel says the bank check it should start was **not** started.
-
-Quit the browser completely and open it again, then go to https://api.localhost:8443/, click *Sign in* and type the organization `ecorp`. Firefox keeps its own store: import `~/.cache/graph-agent-core-front-door/caddy-root.crt` there. A new machine, or a recreated Caddy volume, makes a new CA. To undo the trust, delete the certificate "Caddy Local Authority" in Keychain Access (macOS) or `certmgr.msc` (Windows).
-
-| User | Role | Does |
-|---|---|---|
-| `ethan` | none | chats with the agent and approves what the agent proposes in their own chat |
-| `lead` | `team-approver` | answers the pauses of runs the mail watcher or the daily check starts; the second person for a release |
-| `reader`, `outsider` | `team-reader`, none | read a team run; are refused it |
-
-**6. Load the demo and try it.**
-
-```bash
-make ingest                                      # the firm's documents the agent searches
-make index-skills                                # the playbooks the agent searches by what a person asks ("give me the worklist" finds daily-bank-check); one it is told by name is found without it
-make finance-demo-files finance-demo-drop        # the demo client's vendors and bills into the drop folder; a note beside each says what was read and what was left out
-make finance-demo-accounts                       # the accounts each vendor was last paid on: after the drop is read (about ten seconds), the vendors must be in the books first
-make mail-demo SCENARIO=13                       # PayStream's "our bank account is changing" email starts a run, which holds its invoices
-```
-
-`make finance-reset` puts all of it back from any step (the ledger, the conversations, the notices, the demo's mail and the drop folder) and loads the books again, so the next walk starts where this one did; `ARGS=--dry-run` counts first.
-
-Open *Finance / Payment control* as `ethan` and ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Did we enter any bill twice?* · *Give me today's worklist.* Sign in as `lead` to answer the run the email started. Without the jobs and the mail, `make finance-load TENANT=ecorp` loads a seeded month straight into the ledger. The demo's files carry the problems in [the data section](#-the-data-its-problems-and-how-they-are-handled) below.
+</details>
 
 **Where to look.** Logs, metrics and traces are in Grafana (`admin` / `admin`, skip the password change); `make up-all` starts them.
 
@@ -401,5 +406,5 @@ A bug fix lands with a regression test that fails without it. The seeded month i
 
 ## 📚 Further reading
 
-[docs/BRIEF.md](docs/BRIEF.md) · [docs/DEMO.md](docs/DEMO.md) · [docs/FINANCE_CONTROL.md](docs/FINANCE_CONTROL.md) · [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md) (this project) · [docs/ORIGIN.md](docs/ORIGIN.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/GRAPH_PATTERNS.md](docs/GRAPH_PATTERNS.md) (the graph, each pattern with the bug that motivated it) ·
+[docs/BRIEF.md](docs/BRIEF.md) · [docs/DEMO.md](docs/DEMO.md) · [docs/DEMO_REFERENCE.md](docs/DEMO_REFERENCE.md) · [docs/FINANCE_CONTROL.md](docs/FINANCE_CONTROL.md) · [docs/FINANCE_DATA.md](docs/FINANCE_DATA.md) (this project) · [docs/ORIGIN.md](docs/ORIGIN.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/GRAPH_PATTERNS.md](docs/GRAPH_PATTERNS.md) (the graph, each pattern with the bug that motivated it) ·
 [docs/TOOL_PATTERNS.md](docs/TOOL_PATTERNS.md) · [docs/ACCESS_PATTERNS.md](docs/ACCESS_PATTERNS.md) · [docs/README.md](docs/README.md) (the map of every pattern) · [.specify/memory/constitution.md](.specify/memory/constitution.md) · [deploy/README.md](deploy/README.md) (the runbook)
