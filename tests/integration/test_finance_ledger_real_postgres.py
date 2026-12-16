@@ -505,3 +505,16 @@ async def test_the_runs_executing_in_a_range_are_found_whole_oldest_first_and_on
     assert [(r.id, len(r.lines)) for r in found] == [("aaaaaaaaaaaa", 1), ("bbbbbbbbbbbb", 1)]
     assert await ledger.runs_between(other, date(2026, 1, 1), date(2028, 1, 1)) == []
 
+
+
+async def test_the_latest_run_is_the_one_prepared_last_whole_and_only_for_its_tenant(ledger):
+    tenant, other = _tenant(), _tenant()
+    now = datetime.now(UTC)
+    assert await ledger.latest_run(tenant) is None
+    for run_id, days_ago in (("aaaaaaaaaaaa", 3), ("bbbbbbbbbbbb", 1), ("cccccccccccc", 2)):
+        await ledger.record_run(tenant, _stored_run(run_id, now - timedelta(days=days_ago)))
+
+    latest = await ledger.latest_run(tenant)
+
+    assert latest is not None and latest.id == "bbbbbbbbbbbb" and len(latest.lines) == 1
+    assert await ledger.latest_run(other) is None

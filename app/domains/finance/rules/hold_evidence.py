@@ -122,6 +122,23 @@ def _verdict(facts: EvidenceFacts) -> str:
     return f"OPEN. {_upper_first(call)} would let another person lift the hold." if refusal is None else f"OPEN. {refusal}"
 
 
+def hold_stage(facts: EvidenceFacts) -> tuple[str, str]:
+    """Where an OPEN hold stands and what a person does next: `(stage, next step)`. The stage is one of `review` (a likely duplicate: no call is needed, the person who lifts it is the check),
+    `needs_call`, `vendor_denied`, `call_does_not_count` and `ready_to_release`. It is the release gate's own reading (`release_refusal`) of the same facts, asked of nobody in particular, so what
+    a page says a hold waits for is what lifting it would be refused for."""
+    if facts.reason != BANK_CHANGE:
+        return "review", "Check the invoice against its twin, then lift the hold if it is not a duplicate. No call is needed."
+    if not facts.callbacks:
+        return "needs_call", "Phone the vendor on a number it had on file before the email, then record the call."
+    last = facts.callbacks[-1]
+    if not last.confirmed:
+        return "vendor_denied", f"The vendor told {last.called_by} it did not ask for the change: the hold stays and the email is a likely fraud."
+    refusal = release_refusal(callback=last, contacts=facts.contacts, email_received=facts.mail_received, min_age=facts.min_age, window=facts.window, releaser="")
+    if refusal is not None:
+        return "call_does_not_count", refusal
+    return "ready_to_release", f"The call counts. A person other than {last.called_by} may lift the hold."
+
+
 def build_record(facts: EvidenceFacts) -> EvidenceRecord:
     """The hold's timeline, oldest first, and its verdict. A replaced contact is listed only when it moved within the window before the email or after it (`change_sequence`)."""
     events: list[Event] = []

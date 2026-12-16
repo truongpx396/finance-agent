@@ -40,6 +40,15 @@ async def records_for(tenant: str, invoice_id: str) -> list[EvidenceRecord]:
     return [build_record(await _facts(tenant, hold, invoice.vendor if invoice else "", invoice.number if invoice else "")) for hold in holds]
 
 
+async def open_records(tenant: str) -> list[EvidenceRecord]:
+    """One record per hold still open, oldest first: what the team's overview lists. The invoices are read once for all of them."""
+    holds = await action_store.get().open_actions(tenant)
+    if not holds:
+        return []
+    by_id = {i.id: i for i in await ledger_store.get().invoices(tenant)}
+    return [build_record(await _facts(tenant, h, by_id[h.invoice_id].vendor if h.invoice_id in by_id else "", by_id[h.invoice_id].number if h.invoice_id in by_id else "")) for h in holds]
+
+
 async def _facts(tenant: str, hold: PendingAction, vendor: str, number: str) -> EvidenceFacts:
     mail_id = callbacks.mail_of(hold)
     item = await mail.mail_store.get().item(tenant, mail_id) if mail_id else None

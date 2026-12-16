@@ -26,6 +26,9 @@ class InMemoryPaymentRunStore:
     async def run(self, tenant: str, run_id: str) -> StoredRun | None:
         return self.tenants[tenant].get(run_id)
 
+    async def latest_run(self, tenant: str) -> StoredRun | None:
+        return max(self.tenants[tenant].values(), key=lambda r: (r.prepared_at, r.id), default=None)
+
     async def runs_between(self, tenant: str, first: date, last: date) -> list[StoredRun]:
         return sorted((r for r in self.tenants[tenant].values() if first <= r.execute_on <= last), key=lambda r: (r.execute_on, r.id))
 

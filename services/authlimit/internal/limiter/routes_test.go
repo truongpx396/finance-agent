@@ -44,6 +44,7 @@ func TestEveryRouteTheAPIServesIsInTheDefaultTable(t *testing.T) {
 		{"GET", "/v1/connectors", Read},
 		{"GET", "/v1/notices", Read},
 		{"GET", "/v1/finance/holds/ERP-9/evidence", Read},
+		{"GET", "/v1/finance/overview", Read},
 		{"POST", "/chat/cancel", Cancel},
 		{"GET", "/chat/sessions", Read},
 		{"GET", "/chat/approvals", Read},
