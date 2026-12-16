@@ -63,3 +63,27 @@ def test_no_file_says_what_to_run_and_fails(tmp_path, capsys):
     assert demo_users.main(["--init-data-dir", str(tmp_path)]) == 1
 
     assert "make up-all" in capsys.readouterr().err
+
+
+def test_the_output_ends_with_the_two_env_lines_the_jobs_container_needs_and_still_never_prints_the_password(tmp_path, capsys):
+    """The jobs container read a dropped statement, told the team "a bank check was started" and could not sign in to start it: nothing in the setup said it needed the service account's login."""
+    directory = _file(
+        tmp_path,
+        [_user("maildemo", "mail-watcher", "other-secret"), _user("ecorp", "mail-watcher", "secret-watcher"), _user("ecorp", "lead", "l-pass")],
+        [{"owner": "ecorp", "name": "system-runner", "users": ["ecorp/mail-watcher", "maildemo/mail-watcher"]}],
+    )
+
+    demo_users.main(["--init-data-dir", directory])
+
+    out = capsys.readouterr().out
+    assert "MAIL_WATCH_USERNAME=mail-watcher" in out and "MAIL_WATCH_PASSWORD=" in out and "make up-all" in out
+    assert "u['owner']=='ecorp'" in out, "the finance demo's tenant, not the mail demo's"
+    assert "secret-watcher" not in out and "other-secret" not in out
+
+
+def test_no_service_account_means_no_env_lines(tmp_path, capsys):
+    directory = _file(tmp_path, [_user("ecorp", "ethan")], [])
+
+    demo_users.main(["--init-data-dir", directory])
+
+    assert "MAIL_WATCH" not in capsys.readouterr().out
