@@ -43,6 +43,7 @@ EXPECTED_CLASS = {
     ("GET", "/v1/connectors"): "read",
     ("GET", "/v1/notices"): "read",  # polled by the page beside the approvals
     ("GET", "/v1/finance/holds/{invoice_id}/evidence"): "read",  # two indexed reads and a page; a person opens it, nothing polls it
+    ("GET", "/v1/finance/overview"): "read",  # the Payment controls page, read when opened and again at a slow interval
     ("POST", "/chat/cancel"): "cancel",
     ("GET", "/chat/sessions"): "read",
     ("GET", "/chat/approvals"): "read",  # a bounded read of the caller's own checkpoints, polled by the page

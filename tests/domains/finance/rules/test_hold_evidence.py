@@ -8,6 +8,7 @@ from app.domains.finance.rules.hold_evidence import (
     EvidenceFacts,
     build_record,
     evidence_text,
+    hold_stage,
 )
 
 EMAIL = datetime(2026, 12, 10, 9, 0, tzinfo=UTC)
@@ -109,3 +110,22 @@ def test_the_text_has_the_hold_the_verdict_the_numbers_and_every_event():
     assert text.splitlines()[0].startswith("Hold #7 on invoice INV-9 (ERP-9), vendor umbrella, 1240.00 EUR: bank details changed.")
     assert "Verdict: OPEN." in text and "Numbers a callback could go to (on file before the email): 5550100 (on file since the first load of vendors)" in text
     assert text.count("\n- ") == 3 and "| callback | maya |" in text
+
+
+def test_an_open_hold_waits_at_the_step_the_release_gate_would_refuse_it_for():
+    assert hold_stage(facts())[0] == "needs_call"
+    assert hold_stage(facts(callbacks=(call(confirmed=False),)))[0] == "vendor_denied"
+    assert hold_stage(facts(callbacks=(call(phone="5559999"),), contacts=(ORIGINAL,)))[0] == "call_does_not_count"
+    stage, step = hold_stage(facts(callbacks=(call(by="maya"),)))
+    assert stage == "ready_to_release" and "other than maya" in step
+
+
+def test_a_call_to_a_number_swapped_in_just_before_the_email_does_not_move_the_hold_forward():
+    stage, step = hold_stage(facts(callbacks=(call(phone="5559999"),), contacts=(ORIGINAL, SWAPPED)))
+
+    assert stage == "call_does_not_count" and "replaced another" in step
+
+
+def test_a_duplicate_hold_needs_no_call_and_a_later_confirmed_call_replaces_an_earlier_denial():
+    assert hold_stage(facts(reason="likely_duplicate", mail_id=None, mail_received=None, contacts=()))[0] == "review"
+    assert hold_stage(facts(callbacks=(call(confirmed=False), call(by="sam", at=EMAIL + timedelta(hours=5)))))[0] == "ready_to_release"

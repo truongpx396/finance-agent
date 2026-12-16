@@ -452,6 +452,13 @@ async def run(tenant: str, run_id: str) -> StoredRun | None:
     return StoredRun(head[0], head[1], head[2], head[3], head[4], lines, left)
 
 
+async def latest_run(tenant: str) -> StoredRun | None:
+    async with get_connection() as conn:
+        cur = await conn.execute("SELECT id FROM fin_payment_runs WHERE tenant = %s ORDER BY prepared_at DESC, id DESC LIMIT 1", [tenant])
+        head = await cur.fetchone()
+    return await run(tenant, head[0]) if head is not None else None
+
+
 async def runs_between(tenant: str, first: date, last: date) -> list[StoredRun]:
     async with get_connection() as conn:
         cur = await conn.execute("SELECT id FROM fin_payment_runs WHERE tenant = %s AND execute_on BETWEEN %s AND %s ORDER BY execute_on, id", [tenant, first, last])

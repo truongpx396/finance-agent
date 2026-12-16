@@ -227,6 +227,7 @@ CALLER_ROUTES = [
     ("POST", "/v1/system-runs", {"playbook": "support-tier1-triage", "ref": "abc123"}),
     ("GET", "/v1/notices", None),
     ("GET", "/v1/finance/holds/ERP-9/evidence", None),
+    ("GET", "/v1/finance/overview", None),
 ]
 
 

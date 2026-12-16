@@ -23,6 +23,7 @@ from app.core.system_runs import valid_ref
 from app.domains.finance import (
     callbacks as callbacks,  # the module too: a tool reads its constants (NOTE_MAX)
 )
+from app.domains.finance import overview as overview_rows
 from app.domains.finance.callbacks import (
     CallbackOutcome as CallbackOutcome,  # the callback (pattern 196), published here with the other use cases
 )
@@ -35,6 +36,7 @@ from app.domains.finance.export import HoldRow, holds_csv
 from app.domains.finance.hold_evidence import (
     hold_evidence as hold_evidence,  # the evidence record of a hold, as a page, a CSV or lines (pattern 196)
 )
+from app.domains.finance.hold_evidence import open_records
 from app.domains.finance.ledger_import import (
     LedgerFileCheck as LedgerFileCheck,  # an invoice file (pattern 192), read and checked before it is stored
 )
@@ -54,6 +56,7 @@ from app.domains.finance.ports import (
     StatementRefusedError,
     action_store,
     ledger_store,
+    payment_run_store,
 )
 from app.domains.finance.rules.ledger_files import InvoiceOptions, read_vendor_file
 from app.domains.finance.rules.reconciliation import (
@@ -454,3 +457,17 @@ async def holds_export(tenant: str) -> str:
         inv = by_id.get(a.invoice_id)
         rows.append(HoldRow(a.id, a.invoice_id, inv.number if inv else "", inv.vendor if inv else "", a.amount, a.currency, a.reason, a.evidence, a.proposed_by, a.created_at))
     return holds_csv(rows)
+
+
+async def overview(tenant: str, now: datetime) -> overview_rows.Overview:
+    """What the team looks at to know the control is working (pattern 202): the open holds, the last payment run and the month so far's bank lines traced to the runs. Reads only; each part
+    is decided by the rule the agent's tools use, and a part with nothing behind it is None."""
+    holds = overview_rows.hold_rows(await open_records(tenant), now)
+    last_run = overview_rows.run_summary(await payment_run_store.get().latest_run(tenant))
+    try:
+        period = await resolve_period(tenant, None, None)
+    except PeriodUnresolvedError:
+        return overview_rows.Overview(now, holds, last_run, None)  # no bank line is loaded: nothing to trace yet
+    traced = await trace_period(tenant, period.start, period.end)
+    placed = await reconcile_period(tenant, period.start, period.end)
+    return overview_rows.Overview(now, holds, last_run, overview_rows.bank_check(period, traced, placed))

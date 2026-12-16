@@ -245,6 +245,10 @@ class PaymentRunStore(Protocol):
 
     async def run(self, tenant: str, run_id: str) -> StoredRun | None: ...
 
+    async def latest_run(self, tenant: str) -> StoredRun | None:
+        """The run most recently prepared, with its lines and what it left out: what the team's overview shows as "the last run". None before the first."""
+        ...
+
     async def runs_between(self, tenant: str, first: date, last: date) -> list[StoredRun]:
         """Every run asking the bank to execute on a day from `first` to `last`, oldest first, with its lines: what a statement for those days is traced back to."""
         ...
