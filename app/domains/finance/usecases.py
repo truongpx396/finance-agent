@@ -58,6 +58,7 @@ from app.domains.finance.ports import (
     ledger_store,
     payment_run_store,
 )
+from app.domains.finance.references import resolve_invoice
 from app.domains.finance.rules.ledger_files import InvoiceOptions, read_vendor_file
 from app.domains.finance.rules.reconciliation import (
     BankLine,
@@ -307,6 +308,7 @@ class ActionOutcome:
     amount: Decimal | None = None  # what the action covers, from the ledger, never from the model
     sequence: str = ""  # a bank-details hold whose vendor's phone or email moved around the email: what the person needs to do (pattern 196); empty otherwise
     sequence_notice: str = ""  # the same, as the team channel is told: counts only
+    callback_numbers: str = ""  # a bank-details hold's numbers to phone, from the vendor's own list (never the email's), or why there are none; empty for any other hold
 
 
 def idempotency_key(kind: str, invoice_id: str) -> str:
@@ -373,9 +375,10 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
         return _refused(f"A hold's reason is one of {', '.join(HOLD_REASONS)}.")
     today = datetime.now(UTC).date()
     result = await reconcile_period(tenant, today, today)
-    invoice = next((i for i in result.invoices if i.id == invoice_id), None)
+    invoice, why = resolve_invoice(result.invoices, invoice_id)
     if invoice is None:
-        return _refused(f"There is no invoice {invoice_id} in this tenant's ledger.")
+        return _refused(why or f"There is no invoice {invoice_id} in this tenant's ledger.")
+    invoice_id = invoice.id  # the ledger's id, whichever way it was named: every check and the row below use it
     if invoice.kind is InvoiceKind.CREDIT_NOTE:
         return _refused(f"{invoice_id} is a credit note, not a bill: there is nothing to pay on it, so a hold would block nothing.")
     state, owed = invoice_balances(result)[invoice_id]
@@ -398,6 +401,7 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
     recorded = await _record(tenant, principal, ActionKind.HOLD_PAYMENT, invoice, reason, owed, tool_call_id, evidence)
     if recorded.status != "recorded" or mail_id is None or evidence is None:
         return recorded  # a replay was told the first time
+    recorded = replace(recorded, callback_numbers=await callbacks.bank_change_numbers(tenant, invoice_id, mail_id.strip()))
     sequence = await callbacks.bank_change_sequence(tenant, invoice_id, mail_id.strip())
     if not sequence.found:
         return recorded
@@ -405,6 +409,12 @@ async def hold_payment(tenant: str, principal: str, invoice_id: str, reason: str
 
 
 RELEASE_REASON_MAX = 300
+
+
+async def ledger_id(tenant: str, ref: str) -> str:
+    """The ledger's id of the invoice `ref` names (its id or its number), or `ref` as given when it names none or two: a refusal then says so in the words of the step that asked."""
+    invoice, _why = resolve_invoice(await ledger_store.get().invoices(tenant), ref)
+    return invoice.id if invoice is not None else ref.strip()
 
 
 @dataclass(frozen=True)
@@ -427,6 +437,7 @@ async def release_hold(tenant: str, principal: str, invoice_id: str, why: str) -
         return ReleaseOutcome("refused", why="A release says why: the sentence is kept with the hold, so the next person knows what changed.")
     if len(note) > RELEASE_REASON_MAX:
         return ReleaseOutcome("refused", why=f"The reason is {len(note)} characters; keep it to {RELEASE_REASON_MAX}.")
+    invoice_id = await ledger_id(tenant, invoice_id)
     holds = [a for a in await open_actions(tenant, ActionKind.HOLD_PAYMENT.value) if a.invoice_id == invoice_id]
     if not holds:
         return ReleaseOutcome("refused", why=f"There is no open hold on invoice {invoice_id}; list_pending_actions shows the holds that are open.")

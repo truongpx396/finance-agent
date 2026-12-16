@@ -18,7 +18,7 @@ up-all: front-door-secrets front-door-init-data authlimit-keys-ensure  ## The wh
 	$(COMPOSE) --profile mail-demo up -d mailpit
 	$(MAKE) finance-jobs-auto
 	@echo "up. Web UI https://api.localhost:8443/ · Grafana http://localhost:3300 · Langfuse http://localhost:3000 · Mailpit http://localhost:8025"
-	@echo "first time: make front-door-trust (the browser trusts Caddy's CA), then make demo-users (every sign-in); README, 'Quickstart and demo'"
+	@echo "first time: make front-door-trust (the browser trusts Caddy's CA), then make demo-users (every sign-in) and make finance-jobs-login (the bank check's login); README, 'Quickstart and demo'"
 
 sandbox-up: sandbox-build  ## Start the OpenSandbox server (profile `sandbox`; mounts the Docker socket; needs OPENSANDBOX_API_KEY)
 	$(COMPOSE) --profile sandbox up -d --build

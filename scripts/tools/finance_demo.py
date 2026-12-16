@@ -14,6 +14,7 @@ Nothing here is a bank, a vendor or a real account: the names, numbers and IBANs
 """
 import argparse
 import asyncio
+import re
 from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import Decimal
@@ -129,6 +130,18 @@ def payments_of_run(raw: bytes) -> list[Payment]:
     return [(ln.payee, ln.amount, ln.reference, normalize_account(ln.account)) for ln in lines]
 
 
+_EXECUTION_DAY = re.compile(rb"<ReqdExctnDt>(\d{4}-\d{2}-\d{2})</ReqdExctnDt>")
+
+
+def execution_day(raw: bytes) -> date:
+    """The day a run's bank file asks the bank to execute it (`ReqdExctnDt`), which is the day a bank books its payments. The run chooses it (the next business day from the day it was prepared), so a
+    statement dated by hand is right on one calendar day only: on any other the run's payments are not traced to the run, and the demo reports three payments nobody asked for."""
+    found = _EXECUTION_DAY.search(raw)
+    if found is None:
+        raise ValueError("the run file has no requested execution date (`ReqdExctnDt`): is it a pain.001 file? Give --day.")
+    return date.fromisoformat(found.group(1).decode())
+
+
 def parse_outside(entries: Sequence[str]) -> list[Payment]:
     """A payment nobody asked for: `Vendor=amount=memo`, and the account it went to as a fourth part when the demo wants the bank to print one (`Vendor=amount=memo=IBAN`)."""
     out: list[Payment] = []
@@ -157,7 +170,7 @@ def redirect(payments: Sequence[Payment], entries: Sequence[str]) -> list[Paymen
     return [(payee, amount, remittance, next((a for n, a in wanted if payee.casefold().startswith(n)), account)) for payee, amount, remittance, account in payments]
 
 
-def _write_files(out_dir: Path) -> list[Path]:
+def write_files(out_dir: Path) -> list[Path]:
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []
     for name, text in (("vendors.csv", vendors_csv()), ("bills.csv", bills_csv()), (SWAP_FILE, vendors_csv(moved=True))):
@@ -167,15 +180,15 @@ def _write_files(out_dir: Path) -> list[Path]:
     return written
 
 
-async def _accounts(tenant: str) -> int:
+async def record_accounts(tenant: str) -> tuple[int, list[str]]:
+    """`(recorded, refused)`. A vendor the books do not have is refused (a typo cannot start a vendor), and the vendors come with the vendor list: record the accounts after it is read, not before."""
     from app.domains.finance import usecases
 
     wire()
-    added, _problems = await usecases.import_vendor_accounts(tenant, accounts())
-    return added
+    return await usecases.import_vendor_accounts(tenant, accounts())
 
 
-def _drop(target: Path) -> list[str]:
+def drop_files(target: Path) -> list[str]:
     from app.ports.outbound import storage
 
     wire()
@@ -203,7 +216,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     acc.add_argument("--tenant", default=TENANT)
     bank = sub.add_parser("bank", help="write the statement a bank would send for a payment run, plus any payment nobody asked for")
     bank.add_argument("run_file", type=Path, help="the bank file a payment run wrote (pain.001)")
-    bank.add_argument("--day", type=date.fromisoformat, required=True, help="the day the bank booked it, YYYY-MM-DD")
+    bank.add_argument("--day", type=date.fromisoformat, help="the day the bank booked it, YYYY-MM-DD (default: the day the run's file asked the bank to execute it)")
     bank.add_argument("--outside", action="append", default=[], help='a payment no run asked for: "Vendor=amount=memo" (repeatable)')
     bank.add_argument("--redirect", action="append", default=[], help='a run payment the bank sent to another account: "Vendor=IBAN" (repeatable)')
     bank.add_argument("--out", type=Path, required=True)
@@ -211,15 +224,23 @@ def main(argv: Sequence[str] | None = None) -> None:
     drop.add_argument("path", type=Path)
     args = parser.parse_args(argv)
     if args.command == "files":
-        print("\n".join(str(p) for p in _write_files(args.out_dir)))
+        print("\n".join(str(p) for p in write_files(args.out_dir)))
     elif args.command == "accounts":
-        print(f"{asyncio.run(_accounts(args.tenant))} account(s) recorded for {args.tenant}")
+        recorded, refused = asyncio.run(record_accounts(args.tenant))
+        print(f"{recorded} account(s) recorded for {args.tenant}")
+        if refused:
+            raise SystemExit("refused: " + "; ".join(refused) + "\nThe vendors come with the vendor list: `make finance-demo-drop`, wait until the drop folder's inbox is empty (about ten seconds), then run this again.")
     elif args.command == "bank":
-        payments = redirect(payments_of_run(args.run_file.read_bytes()), args.redirect) + parse_outside(args.outside)
-        args.out.write_text(bank_statement(payments, day=args.day), encoding="utf-8")
-        print(f"{args.out}: {len(payments)} payment(s) out, {sum(p[1] for p in payments)} {CURRENCY}")
+        raw = args.run_file.read_bytes()
+        try:
+            day = args.day or execution_day(raw)
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from exc
+        payments = redirect(payments_of_run(raw), args.redirect) + parse_outside(args.outside)
+        args.out.write_text(bank_statement(payments, day=day), encoding="utf-8")
+        print(f"{args.out}: {len(payments)} payment(s) out, {sum(p[1] for p in payments)} {CURRENCY}, booked on {day}")
     else:
-        print("\n".join(_drop(args.path)) or "nothing to drop")
+        print("\n".join(drop_files(args.path)) or "nothing to drop")
 
 
 if __name__ == "__main__":

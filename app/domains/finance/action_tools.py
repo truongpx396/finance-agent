@@ -20,6 +20,7 @@ from app.core.tool_runtime import NO_CTX_REFUSAL, arun_with_timeout
 from app.core.tool_schema import ToolArgs
 from app.core.untrusted import frame_untrusted
 from app.domains.finance import usecases
+from app.domains.finance.references import a_day, resolve_day
 from app.domains.finance.tools import MAX_LISTED, ctx_or_refuse, money
 from app.ports.outbound.notify import team_channel
 
@@ -32,7 +33,7 @@ class HoldReason(StrEnum):
 
 
 class HoldPaymentArgs(ToolArgs):
-    invoice_id: str = Field(..., description="The ERP invoice id to hold, exactly as a tool printed it.", min_length=1, max_length=64)
+    invoice_id: str = Field(..., description="The ERP invoice id to hold: the one in parentheses after the number in a tool's rows, like B-5001 for INV-5001. A number alone is accepted when only one invoice has it.", min_length=1, max_length=64)
     reason: HoldReason = Field(
         ...,
         description="likely_duplicate: the reconciliation rules see this invoice as a later copy of another one. bank_details_changed: its vendor asked to be paid elsewhere "
@@ -76,9 +77,13 @@ class RecordCallbackArgs(BaseModel):
 class PrepareRunArgs(ToolArgs):
     invoice_ids: list[str] | None = Field(
         ...,
-        description="The ERP invoice ids to pay, exactly as a tool printed them, at most 100. Pass null to pay every open bill due on or before `due_by` instead.",
+        description="The ERP invoice ids to pay (the ones in parentheses after the number in a tool's rows, like B-5001), at most 100. Pass null to pay every open bill due on or before `due_by` instead.",
     )
-    due_by: str | None = Field(..., description="With no invoice ids: the day, YYYY-MM-DD, as the person gave it. Every open bill due on or before it is asked for. Pass null when invoice ids are given.")
+    due_by: str | None = Field(
+        ...,
+        description="With no invoice ids: the day the person gave. YYYY-MM-DD when they wrote a year, MM-DD when they did not (\"15 December\" is 12-15): never add a year they did not write, the tool chooses it. "
+        "Every open bill due on or before it is asked for. Pass null when invoice ids are given.",
+    )
     tool_call_id: Annotated[str, InjectedToolCallId]
 
     @field_validator("due_by")
@@ -86,15 +91,13 @@ class PrepareRunArgs(ToolArgs):
     def _a_day(cls, v: str | None) -> str | None:
         if v is None:
             return None
-        try:
-            date.fromisoformat(v.strip())
-        except ValueError:
-            raise ValueError("must be a day written YYYY-MM-DD, or null") from None
+        if not a_day(v):
+            raise ValueError("must be a day written YYYY-MM-DD, or MM-DD when the person gave no year, or null")
         return v.strip()
 
 
 class ReleaseHoldArgs(BaseModel):
-    invoice_id: str = Field(..., description="The ERP invoice whose hold is lifted, exactly as a tool printed it.", min_length=1, max_length=64)
+    invoice_id: str = Field(..., description="The ERP invoice whose hold is lifted: its id, the one in parentheses after the number in a tool's rows, like B-5001 for INV-5001.", min_length=1, max_length=64)
     why: str = Field(
         ...,
         description=f"One short sentence: why the hold no longer applies, as the person told you (for example, the vendor confirmed the change by phone). At most {usecases.RELEASE_REASON_MAX} characters.",
@@ -121,7 +124,9 @@ def _said(out: usecases.ActionOutcome, what: str) -> str:
         f"Recorded pending action #{out.action_id}: {what} for invoice {out.invoice.number} ({out.invoice.id}), {money(out.amount, out.invoice.currency)}. "
         "It is open; nothing was paid, posted or sent."
     )
-    return f"{said} ALERT: {out.sequence}." if out.sequence else said
+    if out.sequence:
+        said = f"{said} ALERT: {out.sequence}."
+    return f"{said} {out.callback_numbers}." if out.callback_numbers else said
 
 
 async def _hold_payment_impl(invoice_id: str, reason: str, mail_id: str | None, ctx: SecurityCtx, tool_call_id: str) -> str:
@@ -212,8 +217,9 @@ async def record_callback(
     )
 
 
-async def _prepare_payment_run_impl(invoice_ids: list[str] | None, due_by: str | None, ctx: SecurityCtx) -> str:
-    out = await usecases.prepare_run(ctx["tenant"], ctx["principal"], invoice_ids or [], date.fromisoformat(due_by) if due_by else None)
+async def _prepare_payment_run_impl(invoice_ids: list[str] | None, due_by: str | None, ctx: SecurityCtx, today: date | None = None) -> str:
+    day = resolve_day(due_by, today or datetime.now(UTC).date()) if due_by else None  # a day with no year gets one here, never from the model
+    out = await usecases.prepare_run(ctx["tenant"], ctx["principal"], invoice_ids or [], day)
     if out.status == "refused":
         return f"Not prepared: {out.why}"
     left = [f"- {x.invoice_number or x.invoice_id} ({x.vendor or 'unknown vendor'}) {money(x.amount, x.currency) if x.currency else ''}: {x.why}" for x in out.left_out[:MAX_LISTED]]
@@ -265,7 +271,7 @@ async def _list_pending_impl(ctx: SecurityCtx) -> str:
 
 
 class HoldEvidenceArgs(BaseModel):
-    invoice_id: str = Field(..., description="The ERP invoice id whose holds to show, exactly as a tool printed it.", min_length=1, max_length=64)
+    invoice_id: str = Field(..., description="The ERP invoice id whose holds to show: the one in parentheses after the number in a tool's rows, like B-5001 for INV-5001.", min_length=1, max_length=64)
 
     @field_validator("invoice_id")
     @classmethod

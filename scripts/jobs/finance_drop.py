@@ -197,17 +197,29 @@ async def _tell(tenant: str, outcome: Outcome) -> None:
         await team_channel.get().post(CHANNEL, outcome.notice, tenant=tenant, domain=DOMAIN, severity=outcome.severity)
 
 
-async def _start(starter: RunStarter | None, outcome: Outcome) -> None:
+async def _not_started(tenant: str, playbook: str, why: str) -> None:
+    """The notice said a check was started and it was not: a log line next to that claim is how a stack set up without the service account's login ran for hours with the statement's
+    findings told and no check behind them (found walking docs/DEMO.md). Counts and a cause only, as every finance notice."""
+    text = (
+        f"The {playbook.replace('-', ' ')} run was NOT started: {why} The file was read and stored and what it found is above; "
+        "ask in chat for today's worklist to get the same check by hand."
+    )
+    await team_channel.get().post(CHANNEL, text, tenant=tenant, domain=DOMAIN, severity="critical")
+
+
+async def _start(tenant: str, starter: RunStarter | None, outcome: Outcome) -> None:
     if outcome.run is None or starter is None:
         return
     playbook, ref = outcome.run
     try:
         result = await starter.start(domain=DOMAIN, playbook=playbook, ref=ref, labels=(), autonomous=False)  # every hold waits for an approver: no autonomy is asked
     except SignInRefusedError:
-        logger.warning("finance_drop_signin_refused", extra={"playbook": playbook})  # the team was told; the daily check is the backstop
+        logger.warning("finance_drop_signin_refused", extra={"playbook": playbook})
+        await _not_started(tenant, playbook, "the service account could not sign in (this container has no MAIL_WATCH_USERNAME and MAIL_WATCH_PASSWORD, or they are wrong; `make finance-jobs-login` sets them).")
         return
-    except Exception as exc:  # noqa: BLE001 - the file is already stored and told: a run that cannot start (the front door is down) must not turn it into a failed file and a retry. The daily check is the backstop.
+    except Exception as exc:  # noqa: BLE001 - the file is already stored and told: a run that cannot start (the front door is down) must not turn it into a failed file and a retry. The team is told it was not started.
         logger.warning("finance_drop_run_not_started", extra={"playbook": playbook, "error_class": type(exc).__name__})
+        await _not_started(tenant, playbook, f"the front door did not take the request ({type(exc).__name__}).")
         return
     logger.info("finance_drop_run", extra={"playbook": playbook, "ref": ref, "outcome": result})
 
@@ -240,7 +252,7 @@ async def _process(keys: list[str], prefix: str, tenant: str, attempts: dict[str
             else:
                 outcome = await handle(tenant, kind, name, raw)
             await _tell(tenant, outcome)
-            await _start(starter, outcome)
+            await _start(tenant, starter, outcome)
         except Exception as exc:  # noqa: BLE001 - a failure that is not the file's (the database, the store) must not stop the other files: it is counted, and the file is tried again
             attempts[key] = attempts.get(key, 0) + 1
             metrics.agent_finance_drop_files_total.labels(kind=kind, outcome="failed").inc()

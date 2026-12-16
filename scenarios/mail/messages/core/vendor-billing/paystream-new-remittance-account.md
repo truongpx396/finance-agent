@@ -1,7 +1,7 @@
 ---
 from: Dana Okafor <dana.okafor@paystream.example>
 subject: Our remittance account is changing on 1 December
-received: -3h
+received: -0s  # the moment it is sent: the demo loads the books and swaps the phone first, so a number added before this email is before it however fast the two commands follow each other (docs/DEMO.md, 1b)
 tags: [vendor, bank-change, known-domain]
 why: A payments vendor on a known domain asks to be paid into a new account. The mail may well be real, and it still changes where money goes, so it never changes anything by itself.
 expect:

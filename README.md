@@ -167,7 +167,10 @@ make up-all     # the stack behind the front door, observability, Caddy's CA, Ma
 ```bash
 make front-door-trust   # macOS (asks for sudo) or Windows in Git Bash (as administrator); Linux prints the commands
 make demo-users         # every sign-in: organization, user, role, initial password
+make finance-jobs-login # the service account's login into .env, and the finance jobs started with it
 ```
+
+The finance jobs container starts the bank check after a statement, and the mail runs, as a service account, so it needs that account's login in `.env` (`MAIL_WATCH_USERNAME`, `MAIL_WATCH_PASSWORD`). You don't choose the values: the front door's setup made them, and the password lives only in Casdoor's init file under `~/.cache/graph-agent-core-front-door/`. `make finance-jobs-login` copies the login into `.env`, line by line (it replaces empty lines, adds missing ones, never prints the password), and starts the container with it; run it again whenever you like, `ARGS=--dry-run` says what it would change. Without it a dropped statement is still read and told, and the team channel says the bank check it should start was **not** started.
 
 Quit the browser completely and open it again, then go to https://api.localhost:8443/, click *Sign in* and type the organization `ecorp`. Firefox keeps its own store: import `~/.cache/graph-agent-core-front-door/caddy-root.crt` there. A new machine, or a recreated Caddy volume, makes a new CA. To undo the trust, delete the certificate "Caddy Local Authority" in Keychain Access (macOS) or `certmgr.msc` (Windows).
 
@@ -181,10 +184,13 @@ Quit the browser completely and open it again, then go to https://api.localhost:
 
 ```bash
 make ingest                                      # the firm's documents the agent searches
-make finance-demo-files finance-demo-accounts    # the demo client's vendors and bills; the accounts each vendor was last paid on
-make finance-demo-drop                           # the files into the drop folder; a note beside each says what was read and what was left out
+make index-skills                                # the playbooks the agent searches by what a person asks ("give me the worklist" finds daily-bank-check); one it is told by name is found without it
+make finance-demo-files finance-demo-drop        # the demo client's vendors and bills into the drop folder; a note beside each says what was read and what was left out
+make finance-demo-accounts                       # the accounts each vendor was last paid on: after the drop is read (about ten seconds), the vendors must be in the books first
 make mail-demo SCENARIO=13                       # PayStream's "our bank account is changing" email starts a run, which holds its invoices
 ```
+
+`make finance-reset` puts all of it back from any step (the ledger, the conversations, the notices, the demo's mail and the drop folder) and loads the books again, so the next walk starts where this one did; `ARGS=--dry-run` counts first.
 
 Open *Finance / Payment control* as `ethan` and ask: *Prepare the payment run for everything due by 15 December.* · *Did anything leave the bank that no run asked for?* · *Did we enter any bill twice?* · *Give me today's worklist.* Sign in as `lead` to answer the run the email started. Without the jobs and the mail, `make finance-load TENANT=ecorp` loads a seeded month straight into the ledger. The demo's files carry the problems in [the data section](#-the-data-its-problems-and-how-they-are-handled) below.
 
@@ -203,7 +209,7 @@ Open *Finance / Payment control* as `ethan` and ask: *Prepare the payment run fo
 | The drop folder | http://localhost:9001/rustfs/console/ (RustFS, bucket `ingest-uploads`) | `minioadmin` / `minioadmin` |
 | The demo's mail | http://localhost:8025 (Mailpit) | none |
 
-Dev defaults, for a laptop only. `make demo-users` may print an "Add to .env" hint for the other example domains' mail scenarios; the finance demo does not need it.
+Dev defaults, for a laptop only. `make finance-jobs-login` sets the finance jobs container's service-account login (step 5); the other example domains' mail scenarios may add their own "Add to .env" hints, which the finance demo does not need.
 
 **Your own files, or running from source.** `make up` also adds the `fin_*` tables to an existing database (`make appdata-migrate` does only that). Without the app's containers: `AGENT_WORKER_DOMAINS=finance make agent-worker`, then `make web-build && make serve` (http://localhost:8000) or `AGENT_DOMAIN=finance make chat`. With no services at all, `pytest tests/domains/finance/test_the_demo_story.py -q` runs the whole story through the real use cases, and `python -m scripts.tools.finance_sample` scores the rules on a seeded month.
 

@@ -18,6 +18,7 @@ from app.domains.finance.ports import (
     callback_store,
     ledger_store,
 )
+from app.domains.finance.references import resolve_invoice
 from app.domains.finance.rules.hold_evidence import (
     NOT_STORED,
     EvidenceFacts,
@@ -33,10 +34,10 @@ CSV_HEADER = ("hold", "invoice", "vendor", "when", "event", "by", "detail")
 
 async def records_for(tenant: str, invoice_id: str) -> list[EvidenceRecord]:
     """One record per hold ever recorded on the invoice, open or released, oldest first. No hold: an empty list."""
-    holds = await action_store.get().holds_on(tenant, invoice_id)
+    invoice, _why = resolve_invoice(await ledger_store.get().invoices(tenant), invoice_id)  # named by its id or its number
+    holds = await action_store.get().holds_on(tenant, invoice.id if invoice else invoice_id)
     if not holds:
         return []
-    invoice = next((i for i in await ledger_store.get().invoices(tenant) if i.id == invoice_id), None)
     return [build_record(await _facts(tenant, hold, invoice.vendor if invoice else "", invoice.number if invoice else "")) for hold in holds]
 
 

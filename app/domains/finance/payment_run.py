@@ -19,6 +19,7 @@ from app.domains.finance.ports import (
     payment_run_store,
     payment_screen_store,
 )
+from app.domains.finance.references import resolve_invoice
 from app.domains.finance.rules.nacha import parse_ach_origin, render_nacha
 from app.domains.finance.rules.payment_run import (
     MAX_LINES,
@@ -65,6 +66,15 @@ def _refused(why: str) -> RunOutcome:
     return RunOutcome("refused", why=why)
 
 
+def _nothing_why(*, screened: bool, left: bool, due_by: date | None) -> str:
+    """Why no file was written, said as it was: "nothing passed the screen" is false when nothing was due to be screened (a day that matched no bill read as a refusal of the bills)."""
+    if screened:
+        return "Nothing passed the screen, so no file was written."
+    if not left and due_by is not None:
+        return f"No open bill is due on or before {due_by}, so nothing was screened and no file was written."
+    return "None of the invoices asked for could be put in a file (the reasons are below), so nothing was screened and no file was written."
+
+
 async def prepare_run(tenant: str, principal: str, invoice_ids: Sequence[str], due_by: date | None, *, now: datetime | None = None) -> RunOutcome:
     """Writes the bank file for the invoices asked for (by id, or every bill due on or before `due_by`) and keeps the run: a SEPA `pain.001` file, or a NACHA file when an operator has set a US ACH origin and
     the run pays US dollars. Only the lines the screen finds clean are in it; every other invoice is left out with the reason. Raises nothing for a run with nothing clean: the outcome says so and no file is written."""
@@ -85,6 +95,7 @@ async def prepare_run(tenant: str, principal: str, invoice_ids: Sequence[str], d
     store = ledger_store.get()
     vendors = VendorDirectory(await store.vendor_names(tenant))
     invoices = await store.invoices(tenant)
+    ids = list(dict.fromkeys(inv.id if (inv := resolve_invoice(invoices, ref)[0]) is not None else ref for ref in ids))  # named by an id or a number: the screen reads ids
     span = await store.bank_line_span(tenant)
     decided = reconcile(await store.bank_lines(tenant, span[1]), invoices, vendors) if span else []
     owed = invoice_states(decided, invoices)
@@ -108,7 +119,7 @@ async def prepare_run(tenant: str, principal: str, invoice_ids: Sequence[str], d
         clean, screened_out = split(for_line, lines, verdict, execute_on)
         left += screened_out
     if not clean:
-        return RunOutcome("nothing_to_pay", why="Nothing passed the screen, so no file was written.", left_out=tuple(left))
+        return RunOutcome("nothing_to_pay", why=_nothing_why(screened=bool(lines), left=bool(left), due_by=due_by), left_out=tuple(left))
 
     run = run_id(clean, execute_on)
     prefix = f"{settings.finance_drop_prefix.strip('/')}/outbox/run-{run}"

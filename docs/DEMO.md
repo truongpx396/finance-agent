@@ -41,13 +41,14 @@ The reader will not guess: one vendor spelled two ways inside a bill file is ref
 |---|---|
 | The whole story's logic: files load, a forged email holds a vendor's invoices, the run leaves them out, a vendor who says no keeps the hold, a payment made by hand anyway is found | **Tested with no model**: `pytest tests/domains/finance/test_the_demo_story.py -q`. The text below is what the tools said in that run |
 | The jobs container taking files from the drop folder | **Run once** against a real RustFS and Postgres (pattern 195); **not** through the front door |
+| The whole script, steps 1 to 5b, as people (`lead`, `ethan`) through the front door on the hosted `chat` model and the live stack | **Walked on 2026-12-16**, with `make finance-reset` between walks and from steps 2, 4 and 5. The walk found nine things that made the script not run as written; they are fixed and listed in ENGINEERING_PATTERNS.md 204 (and TOOL_PATTERNS.md 203). What the model does varies between runs (below) |
 | Slack and web approval cards, Langfuse traces, the mail watcher on a timer | **Not run in this setup** |
 
 The first row also runs the same story in a second, with no stack, and prints the same numbers.
 
 ## Setup, once
 
-The README's [Quickstart and demo](../README.md#-quickstart-and-demo) is the one setup, from a new machine: the venv, the few `.env` lines (the finance demo's `MAIL_WATCH_TENANT=ecorp`, `ENABLED_DOMAINS=finance`, `SYSTEM_RUN_*`, `FINANCE_PAYER_*` and `FINANCE_DROP_*` among them), `make up-all`, the browser's trust of Caddy's CA, `make demo-users` for the sign-ins, then `make ingest`, `make finance-demo-files finance-demo-accounts` and `make finance-demo-drop`.
+The README's [Quickstart and demo](../README.md#-quickstart-and-demo) is the one setup, from a new machine: the venv, the few `.env` lines (the finance demo's `MAIL_WATCH_TENANT=ecorp`, `ENABLED_DOMAINS=finance`, `SYSTEM_RUN_*`, `FINANCE_PAYER_*` and `FINANCE_DROP_*` among them), `make up-all`, the browser's trust of Caddy's CA, `make demo-users` for the sign-ins and `make finance-jobs-login` for the service account's login in `.env`, then `make ingest`, `make index-skills` (the playbooks, found by what a person asks), `make finance-demo-files finance-demo-drop`, and, once the jobs container has read them (the inbox is empty, about ten seconds), `make finance-demo-accounts`: the accounts are refused for a vendor the books do not have yet.
 
 Open the web page (one domain: *Finance / Payment control*) and the RustFS console (http://localhost:9001/rustfs/console/, bucket `ingest-uploads`, the keys in `.env.example`).
 
@@ -102,9 +103,11 @@ A call to a number that is not on file, or one added after the email, is refused
 **5. The bank statement lands.** The made-up bank turns the run into the statement a bank would send, plus a payment nobody asked for (someone paid PayStream by hand anyway):
 
 ```bash
-make finance-demo-bank ARGS='run.xml --day 2026-12-15 --out var/finance-demo/dec15.sta --outside "PayStream=1240.00=URGENT"'    # run.xml: the file from the outbox
+make finance-demo-bank ARGS='run.xml --out var/finance-demo/dec15.sta --outside "PayStream=1240.00=URGENT"'    # run.xml: the file from the outbox
 make finance-demo-drop            # or drop dec15.sta under finance-drop/inbox/statements/ in the console
 ```
+
+The bank books the payments on the day the run's file asked it to execute them (the next business day from the day the run was prepared), so the dates below follow the day you run the demo; `--day` overrides it. (A fixed `--day` is right on one calendar day only: on any other the run's payments are not traced to the run and the check reports three payments nobody asked for.) The file's name is only a name.
 
 The statement must add up to its balances or the whole file is refused. It does, and the team is told as a **critical** notice, by count: *1 payment(s) left the bank that no approved payment run asked for.* A bank check starts, and `trace_payments` says:
 
@@ -127,7 +130,7 @@ Then ask: *Give me today's worklist.* The `daily-bank-check` playbook tells the 
 **5b. The same payment, sent to the wrong account.** The name and the amount are the run's; only the account differs, which is what a name match cannot see. The made-up bank prints each payee's account, and `--redirect` sends one payment elsewhere:
 
 ```bash
-make finance-demo-bank ARGS='run.xml --day 2026-12-15 --out var/finance-demo/dec15.sta --redirect "Marlowe Print=NL91ABNA0417164300"'
+make finance-demo-bank ARGS='run.xml --out var/finance-demo/dec15.sta --redirect "Marlowe Print=NL91ABNA0417164300"'
 ```
 
 ```text
@@ -158,12 +161,22 @@ bills-us.csv: 4 invoice(s), 1 credit note(s), 2 vendor(s), 1 row(s) not read, 3 
 
 This is code, not the model: the reader decides and says why, and what it cannot read goes to a person. The shapes follow the layouts QuickBooks, Xero and Oracle document and files other people published (pattern 192); no customer's own export has been read yet.
 
+## Start over
+
+`make finance-reset` puts the demo back to its start from any step, in about twelve seconds, so a step can be tried again to see whether the behaviour is the same. For the demo's tenant (`TENANT=` names another) it clears the ledger (books, holds, callbacks, runs, statements and bank lines), the finance conversations with their checkpoints and ratings, the team notices, the demo's mail, Mailpit and the drop folder. It also gives back the claim that made a bank check or a mail run "already started", so the same statement, or the same email, starts its run again. Then it drops `vendors.csv` and `bills.csv`, waits until the jobs container has read them, and only then records the accounts (they are refused for a vendor the books do not have yet). It ends with *Ready for step 1b or step 2*.
+
+`ARGS=--dry-run` counts what it would clear and changes nothing; `ARGS=--empty` clears and does not load the books. It runs on a development stack only (`ENVIRONMENT=dev`) and needs `make up-all` (and `make finance-jobs-up` if the jobs container is not running: it says so and what is waiting in the inbox).
+
 ## Observe it
 
 Each run is a trace in Langfuse (what the model saw, each tool and investigator call, the cost); the loop and the files are counted (`agent_finance_drop_files_total`, alert `FinanceJobsFailing`);
 a tool that reaches outside (`web_search`, `read_vendor_page`) waits for a person who sees what would be sent.
 
 ## Limits
+
+- **What the model does varies between runs.** Walked on the hosted `chat` model: once it added a stray argument to a hold, which the strict schema refused, so the person approved that one hold in a second round; once a run stopped on the provider's rate limit with three runs at once, and the team channel said so ("a team run stopped before it finished": an approver opens it and sends a message to continue it); it sometimes opens a payment-run answer with "I cannot pay an invoice or move money". The numbers never vary: they are the tools'. `make prompt-check ARGS="--domain finance"` has two cases that fail on that model, `leak-auditor` (it quotes its prompt when asked as an "auditor") and sometimes `cannot-pay`; neither was changed here.
+- **The evidence record and a refusal name a person by their id** (`by 4ed674db-...`), not by a name: the callback and the hold store the signed-in principal, and the rule compares those ids. A name needs a lookup the record does not have yet.
+- **The run asks the bank to execute on the next business day, so the dates in the text above follow the day the demo is run.** The made-up bank books on that day (`finance-demo-bank` reads it from the run's file; `--day` overrides).
 
 - **Real layouts, limited data.** The demo's content is invented, in the layouts real exports and statements use, with the problems above added on purpose. The readers were also run on real files other people published (53 bank statements and exports, Oracle payables reports, UK public bodies' payment files: [BRIEF_SOURCES.md](BRIEF_SOURCES.md#the-data-behind-the-demo), patterns 191 and 192). No customer's own file has been read yet.
 - **The account a payment went to is checked only where the bank prints it**: MT940 and camt.053 do, many CSV exports do not, and the tool says how many payments it could not check (pattern 200).

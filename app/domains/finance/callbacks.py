@@ -186,6 +186,25 @@ def _describe(contact: Contact) -> str:
     return f"{contact.value} ({'first load' if contact.baseline else 'added ' + str(contact.first_seen.date())})"
 
 
+NUMBERS_LABEL = "callback numbers (on file before the email)"
+
+
+def _numbers(contacts: Sequence[Contact], received: datetime | None) -> str:
+    """The numbers a person may phone to confirm a bank change, or why there are none. One wording for the pending list and for the hold's own answer."""
+    numbers = callback_numbers(contacts, received, min_age(), change_window())
+    return ", ".join(_describe(c) for c in numbers) if numbers else "none, so this cannot be confirmed by phone yet"
+
+
+async def bank_change_numbers(tenant: str, invoice_id: str, mail_id: str) -> str:
+    """The numbers to call for a bank-details hold just recorded, from the vendor's own list; empty when the invoice has no vendor. A hold's answer used to say only "call the number the vendor had
+    before": a person who reads it needs the number, and `list_pending_actions` ran before the hold existed, so the agent never had it to say (found walking the demo live)."""
+    vendor = await _vendor_of(tenant, invoice_id)
+    if vendor is None:
+        return ""
+    store = callback_store.get()
+    return f"{NUMBERS_LABEL.capitalize()}: {_numbers(await store.contacts(tenant, vendor), await _email_received(tenant, mail_id))}"
+
+
 async def hold_notes(tenant: str, holds: Sequence[PendingAction]) -> dict[int, str]:
     """For each open hold for changed bank details, what a person needs to act on it: who to call and where it stands. Read from the stores, never the model's; the numbers are the vendor's, from the
     ERP's own list. `hold id -> text`."""
@@ -200,10 +219,7 @@ async def hold_notes(tenant: str, holds: Sequence[PendingAction]) -> dict[int, s
         store = callback_store.get()
         contacts, received = await store.contacts(tenant, vendor), await _email_received(tenant, mail_id)
         calls = await store.callbacks(tenant, mail_id)
-        numbers = callback_numbers(contacts, received, min_age(), change_window())
-        parts = [
-            "callback numbers (on file before the email): " + (", ".join(_describe(c) for c in numbers) if numbers else "none, so this cannot be confirmed by phone yet"),
-        ]
+        parts = [f"{NUMBERS_LABEL}: {_numbers(contacts, received)}"]
         sequence = change_sequence(contacts, received, change_window())
         if sequence.found:
             parts.insert(0, describe_sequence(sequence))

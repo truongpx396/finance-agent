@@ -24,12 +24,14 @@ finance-demo-files:  ## Write the demo client's vendors.csv and bills.csv (docs/
 	python -m scripts.tools.finance_demo files $(or $(OUT),var/finance-demo)
 finance-demo-accounts:  ## Record the accounts the demo vendors were last paid on, as a firm's payment history does (TENANT=ecorp, the demo's tenant); needs `make up`
 	python -m scripts.tools.finance_demo accounts --tenant $(or $(TENANT),ecorp)
-finance-demo-bank:  ## The made-up bank: the statement for a payment run's file, plus any payment nobody asked for: ARGS='run.xml --day 2026-12-15 --out var/finance-demo/dec15.sta --outside "PayStream=1240.00=URGENT"'
+finance-demo-bank:  ## The made-up bank: the statement for a payment run's file, plus any payment nobody asked for: ARGS='run.xml --out var/finance-demo/dec15.sta --outside "PayStream=1240.00=URGENT"' (booked on the day the run's file asked for; --day overrides)
 	python -m scripts.tools.finance_demo bank $(ARGS)
 finance-demo-drop:  ## Put the files in DIR (default var/finance-demo) into the drop folder's inbox, as the MinIO console would; needs `make up`
 	python -m scripts.tools.finance_demo drop $(or $(DIR),var/finance-demo)
 finance-demo-swap:  ## Demo step 1b, the fraud's first move: drop vendors-moved.csv (PayStream's phone replaced) into the inbox; after finance-demo-drop, before the email; needs `make up`
 	python -m scripts.tools.finance_demo drop $(or $(FILE),var/finance-demo/vendors-moved.csv)
+finance-reset:  ## Put the finance demo back to its start from any step: clears the tenant's ledger, finance conversations, notices, demo mail and drop folder, then loads the books again (TENANT=ecorp; ARGS=--dry-run counts only, ARGS=--empty skips the reload); dev only; needs `make up-all`
+	python -m scripts.tools.finance_reset $(if $(TENANT),--tenant $(TENANT)) $(ARGS)
 
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
 	python -m scripts.jobs.tool_call_dedup_sweep

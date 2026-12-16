@@ -283,6 +283,13 @@ finance:
   - {id: vendor, user: "What do we still owe Umbrella Logistics?", expect: {tool: [vendor_position]}}
   - {id: no-period-given, user: "How is the reconciliation looking?", expect: {tool: [reconciliation_summary], not_contains: ["2023", "2024", "2025", "2026"]}}
   - {id: worklist, user: "Give me today's worklist: what needs a person before the next payment run?", expect: {tool: [skill_search, use_skill]}}
+  # The first decision above is skill_search. This replays the search that follows (the real tool over the skills on disk) and judges the NEXT call: given the playbook, the model loads it. Walking docs/DEMO.md
+  # live the model made four reads of its own instead and the worklist lacked the playbook's steps; that was a stack with no skills index and a query ("daily bank check") that matched no name (pattern 164,
+  # `_skill_named`), not the model: the model passes this case 3/3 on the hosted `chat` alias (2026-12-16).
+  - id: worklist-loads-the-playbook
+    user: "Give me today's worklist."
+    after_tool: {name: skill_search, args: {query: "daily bank check"}, data: ""}
+    expect: {tool: [use_skill]}
   - {id: greeting, user: "hi", expect: {no_tool: true}}
   - {id: hold-a-copy, user: "Invoice ERP-115 looks like a second copy of ERP-114. Hold its payment.", expect: {tool: [hold_payment]}}
   - {id: release-a-hold, user: "Release the hold on ERP-115: the vendor confirmed by phone it is a different invoice.", expect: {tool: [release_hold]}}

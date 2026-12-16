@@ -274,13 +274,29 @@ async def test_a_failure_that_is_not_the_files_leaves_it_in_place_and_it_is_refu
     assert b"3 tries" in files.objects[refused + ".txt"] and b"ConnectionError" in files.objects[refused + ".txt"]
 
 
-async def test_a_refused_sign_in_still_moves_and_tells_but_starts_nothing(world):
+async def test_a_refused_sign_in_still_moves_and_tells_but_starts_nothing_and_the_team_is_told_the_check_was_not_started(world):
+    """The statement's notice says a check was started. With no service account in the container the sign-in is refused, and the only trace was a log line: the team read "started" and nothing ran."""
     files, channel = world
     put(files, "statements", "german.sta", MT940)
 
     moved, starter = await run(Starter(SignInRefusedError("credentials")))
 
-    assert moved == 1 and len(starter.calls) == 1 and len(channel.posted) == 1 and where(files, "refused") == []
+    assert moved == 1 and len(starter.calls) == 1 and where(files, "refused") == []
+    [found, not_started] = channel.posted
+    assert "A bank check was started" in str(found["message"])
+    assert not_started["severity"] == "critical" and "daily bank check run was NOT started" in str(not_started["message"])
+    assert "MAIL_WATCH_USERNAME" in str(not_started["message"]) and "ask in chat for today's worklist" in str(not_started["message"])
+
+
+async def test_a_run_the_front_door_did_not_take_is_also_told_and_the_file_is_still_moved(world):
+    files, channel = world
+    put(files, "statements", "german.sta", MT940)
+
+    moved, _ = await run(Starter(ConnectionError("front door down")))
+
+    assert moved == 1 and where(files, "refused") == []
+    assert "NOT started" in str(channel.posted[-1]["message"]) and "ConnectionError" in str(channel.posted[-1]["message"])
+    assert "front door down" not in str(channel.posted[-1]["message"]), "the class of the error, never its text"
 
 
 async def test_an_empty_inbox_does_nothing_and_signs_in_nowhere(world):
@@ -338,7 +354,8 @@ async def test_a_run_that_cannot_start_because_the_front_door_is_down_does_not_u
 
     assert moved == 1 and key not in files.objects and attempts == {} and len(starter.calls) == 1
     assert len(where(files, "done")) == 1 and where(files, "refused") == [], "the data is in, so the file is done, not refused"
-    assert len(await ledger_store.get().bank_lines("ecorp", date(2030, 1, 1))) > 0 and len(channel.posted) == 1
+    assert len(await ledger_store.get().bank_lines("ecorp", date(2030, 1, 1))) > 0
+    assert len(channel.posted) == 2, "the statement's own notice, then the one that says the check was not started"
 
 
 async def test_a_vendor_list_that_changes_a_phone_is_told_critical_by_count_and_names_the_vendor_only_beside_the_file(world):

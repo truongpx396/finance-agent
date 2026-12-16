@@ -93,7 +93,7 @@ slack-down: front-door-secrets  ## Stop and remove the Slack approvals bot conta
 	$(GATEWAY_COMPOSE) --profile slack rm -sf slack-bot
 
 # The finance jobs as a container (profile `finance`; scripts/jobs/finance_jobs.py): the drop folder, the mail watcher on a timer and the daily bank check, behind the front door like the bots. It needs the front
-# door (`make front-door-up`), the finance agent's settings in `.env` (`make mail-demo-setup` prints MAIL_WATCH_*; SYSTEM_RUN_DOMAINS and SYSTEM_RUN_ROLES must name finance), and the API running as a container
+# door (`make front-door-up`), the finance agent's settings in `.env` (`make finance-jobs-login` writes MAIL_WATCH_USERNAME and MAIL_WATCH_PASSWORD; SYSTEM_RUN_DOMAINS and SYSTEM_RUN_ROLES must name finance), and the API running as a container
 # (`make up-app`) so a run it starts has a worker that serves finance.
 finance-jobs-up: front-door-ca  ## Run the finance jobs as a container behind the front door: the drop folder in MinIO, the mail watcher, the daily bank check (see .env.example, "The finance jobs")
 	FINANCE_CA_FILE=$(FRONT_DOOR_DIR)/caddy-root.crt $(GATEWAY_COMPOSE) --profile finance up -d --build --no-deps finance-jobs
@@ -101,6 +101,12 @@ finance-jobs-up: front-door-ca  ## Run the finance jobs as a container behind th
 # up-all's step: the container exits (code 2, then restarts) without MAIL_WATCH_TENANT, so it starts only when the shell or `.env` sets one.
 finance-jobs-auto:  # internal: `make finance-jobs-up` when MAIL_WATCH_TENANT is set, else say how
 	@if [ -n "$$MAIL_WATCH_TENANT" ] || grep -qs '^MAIL_WATCH_TENANT=[^[:space:]#]' .env; then $(MAKE) --no-print-directory finance-jobs-up; else echo "finance jobs not started: set MAIL_WATCH_TENANT=ecorp in .env, then make finance-jobs-up"; fi
+
+# The service account's login is made once, in Casdoor's init file (`make mail-demo-setup` adds the account); this copies it into `.env` as lines (never `>>`: a last line with no newline got the text glued
+# onto it) and starts the container with it. Safe to re-run: an up-to-date `.env` is not rewritten.
+finance-jobs-login: front-door-init-data mail-demo-setup  ## Put the service account's login (MAIL_WATCH_USERNAME, MAIL_WATCH_PASSWORD) into .env from Casdoor's init file, never printing it, and start the finance jobs with it (TENANT=ecorp; ARGS=--dry-run says what would change); safe to re-run
+	@$(PYTHON) -m scripts.tools.finance_login --init-data-dir $(FRONT_DOOR_INIT_DIR) --tenant $(or $(TENANT),ecorp) $(ARGS)
+	@case " $(ARGS) " in *" --dry-run "*) ;; *) $(MAKE) --no-print-directory finance-jobs-auto ;; esac
 
 finance-jobs-down: front-door-secrets  ## Stop and remove the finance jobs container
 	$(GATEWAY_COMPOSE) --profile finance rm -sf finance-jobs

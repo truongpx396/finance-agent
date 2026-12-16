@@ -335,3 +335,42 @@ async def test_a_released_hold_no_longer_makes_a_moved_phone_a_held_one(phoned, 
     moved = await usecases.import_vendor_file("ecorp", "v.csv", b"Vendor,Phone\numbrella,555-7777\n")
 
     assert moved.held == ()
+
+
+# --- the number to call, in the hold's own answer --------------------------------------------------------------------------
+
+
+async def test_a_hold_for_a_bank_change_names_the_number_to_phone_after_the_alert_and_never_the_swapped_one(phoned, actions):
+    """The answer said "call the number the vendor had before" and not which: `list_pending_actions` runs before the hold exists, so the agent never had the number to give the controller (found walking the demo live)."""
+    await phoned.import_contacts("ecorp", {"umbrella": [("phone", "5559999")]}, EMAIL_AT - timedelta(days=10))
+
+    with team_channel.overriding(RecordingTeamChannel()):
+        said = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-1")
+        replayed = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-2")
+    listed = await _list_pending_impl(CTX)
+
+    assert said.endswith("Callback numbers (on file before the email): 5550100 (first load).")
+    assert said.index("ALERT") < said.index("Callback numbers"), "the warning first, then who to call"
+    assert "5559999" not in said.split("Callback numbers")[1], "the swapped-in number is never offered as one to call"
+    assert "callback numbers (on file before the email): 5550100 (first load)" in listed, "the pending list and the hold say it in the same words"
+    assert replayed.startswith("Already recorded") and "Callback numbers" not in replayed
+
+
+async def test_a_hold_for_a_bank_change_with_no_contact_moved_still_names_the_number_to_phone(phoned, actions):
+    with team_channel.overriding(RecordingTeamChannel()):
+        said = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-1")
+
+    assert "ALERT" not in said and said.endswith("Callback numbers (on file before the email): 5550100 (first load).")
+
+
+async def test_a_hold_for_a_bank_change_for_a_vendor_with_no_number_on_file_says_it_cannot_be_confirmed_by_phone(ledger, mailbox, callbacks, actions):
+    with team_channel.overriding(RecordingTeamChannel()):
+        said = await _hold_payment_impl("ERP-9", "bank_details_changed", "VB-1", CONTROLLER, "call-1")
+
+    assert said.endswith("Callback numbers (on file before the email): none, so this cannot be confirmed by phone yet.")
+
+
+async def test_a_hold_for_a_duplicate_has_no_callback_numbers_in_its_answer(ledger, actions, callbacks):
+    said = await _hold_payment_impl("ERP-115", "likely_duplicate", None, CONTROLLER, "call-1")
+
+    assert said.startswith("Recorded pending action") and "allback" not in said

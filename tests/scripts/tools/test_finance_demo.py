@@ -2,7 +2,7 @@
 
 The data is invented. What is held here is that the demo's files are not hand-edited text that drifts from the code: the vendor list gives each vendor its phone, the bills read with nothing left unread,
 the accounts are valid IBANs, the paying account passes the same check a setting does, and a statement made for a run is accepted by the importer and read back as the same payments."""
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -12,7 +12,12 @@ from app.domains.finance.rules.ledger_files import (
     read_invoice_file,
     read_vendor_contacts,
 )
-from app.domains.finance.rules.payment_run import parse_payer_accounts
+from app.domains.finance.rules.payment_run import (
+    PayerAccount,
+    RunLine,
+    parse_payer_accounts,
+    render_pain001,
+)
 from app.domains.finance.rules.payment_screen import iban_checksum_fails
 from app.domains.finance.rules.statement_files import CSV_PRESETS
 from app.domains.finance.statement_import import check_statement_file
@@ -90,7 +95,7 @@ def test_drop_puts_vendors_bills_and_statements_in_their_folders_and_never_a_run
     monkeypatch.setattr(demo, "wire", lambda: None)
 
     with storage.object_store.overriding(store):
-        put = demo._drop(tmp_path)
+        put = demo.drop_files(tmp_path)
 
     assert sorted(put) == [
         "finance-drop/inbox/batches/batch-1.csv",
@@ -109,9 +114,9 @@ def test_the_phone_swap_is_dropped_only_when_named_never_with_a_directory_where_
 
     by_directory, by_name = InMemoryObjectStore(), InMemoryObjectStore()
     with storage.object_store.overriding(by_directory):
-        demo._drop(tmp_path)
+        demo.drop_files(tmp_path)
     with storage.object_store.overriding(by_name):
-        put = demo._drop(tmp_path / demo.SWAP_FILE)
+        put = demo.drop_files(tmp_path / demo.SWAP_FILE)
 
     assert "finance-drop/inbox/vendors/vendors-moved.csv" not in by_directory.objects
     assert put == ["finance-drop/inbox/vendors/vendors-moved.csv"] and list(by_name.objects) == put
@@ -123,3 +128,80 @@ def test_the_demo_ledger_belongs_to_the_tenant_the_demos_people_sign_in_to():
     from scripts.mail_scenarios.demo import load_personas
 
     assert demo.TENANT == load_personas().organization
+
+
+def test_the_accounts_command_says_what_it_refused_and_what_to_do_instead_of_reporting_zero_and_succeeding(monkeypatch):
+    """`make finance-demo-accounts` ran before the drop in the README's order: no vendor was in the books yet, every account was refused, and it printed "0 account(s) recorded" and exited 0."""
+    async def refused(tenant: str) -> tuple[int, list[str]]:
+        return 0, ["PayStream: not a vendor in the books"]
+
+    monkeypatch.setattr(demo, "record_accounts", refused)
+
+    with pytest.raises(SystemExit) as stopped:
+        demo.main(["accounts"])
+
+    assert "PayStream: not a vendor in the books" in str(stopped.value) and "make finance-demo-drop" in str(stopped.value)
+
+
+def test_the_demos_vendor_emails_arrive_after_the_books_and_the_phone_swap_so_the_story_runs_in_the_order_the_script_tells_it():
+    """Docs/DEMO.md: the books are loaded, the phone is swapped (1b), then the email arrives (2). The mail scenario dated the emails 2 to 5 hours before it was sent, so on a clean demo the books
+    were loaded AFTER the email: the swap read as "after", the first-load number "was not on file before the email", and the callback of step 4 was refused (found walking the script live)."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.domains.finance.rules.callback import (
+        PHONE,
+        Contact,
+        callback_numbers,
+        change_sequence,
+    )
+    from scripts.mail_scenarios import catalog as cat
+    from scripts.mail_scenarios import demo as mail_demo_data
+    from scripts.tools import mail_demo
+
+    now = datetime(2026, 12, 16, 5, 34, tzinfo=UTC)
+    catalog = cat.load()
+    sends = {m.id: at for _, step_sends in mail_demo_data.timeline(catalog, mail_demo.find_scenario(catalog, "13"), now=now) for m, at in step_sends}
+    email_at = sends["core/vendor-billing/paystream-new-remittance-account"]
+    first_load = Contact(PHONE, "+442079460100", now - timedelta(minutes=1), baseline=True)  # `make finance-reset` or the setup, a minute before
+    swap = Contact(PHONE, "+442079460999", now - timedelta(seconds=1))  # `make finance-demo-swap`, and the email sent the second after its notice: the fastest a script can follow it
+
+    seen = change_sequence([first_load, swap], email_at, timedelta(days=30))
+    assert seen.before == (swap,) and seen.after == (), "the swap came first, as the script says: ALERT: CONTACT CHANGED BEFORE THIS BANK CHANGE"
+    assert callback_numbers([first_load, swap], email_at, timedelta(days=7), timedelta(days=30)) == [first_load]
+    assert set(sends.values()) == {now}, "every email is dated the moment it is sent: one dated before it would be before a swap that came a second earlier (the first live walk read AFTER)"
+
+
+def _run_file(execute_on: date) -> bytes:
+    line = RunLine(1, "B-7710", "INV-7710", "Marlowe Print", "Marlowe Print GmbH", "GB82WEST12345698765432", Decimal("420.00"), "EUR", "abc123abc123-001")
+    payers = {"EUR": PayerAccount("DE89370400440532013000", "COBADEFFXXX")}
+    xml = render_pain001([line], payer_name="Ecorp", payers=payers, created=datetime(2026, 12, 16, 9, 0, tzinfo=UTC), execute_on=execute_on)
+    return xml.encode("utf-8")
+
+
+def test_the_day_a_run_asks_the_bank_to_execute_it_is_read_from_its_file():
+    assert demo.execution_day(_run_file(date(2026, 12, 17))) == date(2026, 12, 17)
+    with pytest.raises(ValueError, match="ReqdExctnDt"):
+        demo.execution_day(b"<Document></Document>")
+
+
+def test_the_bank_books_a_run_on_the_day_its_file_asked_for_unless_told_otherwise(tmp_path, capsys):
+    """DEMO.md gave `--day 2026-12-15`. A run prepared on the 16th asks for the 17th, the statement said the 15th, no payment of the run was traced to the run, and the demo reported three payments nobody
+    asked for instead of one (found walking step 5 live)."""
+    run, out = tmp_path / "run.xml", tmp_path / "s.sta"
+    run.write_bytes(_run_file(date(2026, 12, 17)))
+
+    demo.main(["bank", str(run), "--out", str(out)])
+
+    checked = check_statement_file("s.sta", out.read_bytes())
+    assert checked.ok and checked.statements[0].statement.end == date(2026, 12, 17)
+    assert "booked on 2026-12-17" in capsys.readouterr().out
+    demo.main(["bank", str(run), "--day", "2026-12-20", "--out", str(out)])
+    assert check_statement_file("s.sta", out.read_bytes()).statements[0].statement.end == date(2026, 12, 20), "a day given is the day used"
+
+
+def test_a_file_without_an_execution_day_is_refused_with_the_way_out(tmp_path):
+    run = tmp_path / "run.xml"
+    run.write_bytes(b"<Document></Document>")
+
+    with pytest.raises(SystemExit, match="Give --day"):
+        demo.main(["bank", str(run), "--out", str(tmp_path / "s.sta")])
