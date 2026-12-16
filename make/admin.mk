@@ -28,6 +28,8 @@ finance-demo-bank:  ## The made-up bank: the statement for a payment run's file,
 	python -m scripts.tools.finance_demo bank $(ARGS)
 finance-demo-drop:  ## Put the files in DIR (default var/finance-demo) into the drop folder's inbox, as the MinIO console would; needs `make up`
 	python -m scripts.tools.finance_demo drop $(or $(DIR),var/finance-demo)
+finance-demo-swap:  ## Demo step 1b, the fraud's first move: drop vendors-moved.csv (PayStream's phone replaced) into the inbox; after finance-demo-drop, before the email; needs `make up`
+	python -m scripts.tools.finance_demo drop $(or $(FILE),var/finance-demo/vendors-moved.csv)
 
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
 	python -m scripts.jobs.tool_call_dedup_sweep
