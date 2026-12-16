@@ -120,3 +120,14 @@ def test_the_system_run_cases_send_exactly_the_first_message_the_runtime_builds(
     for case in cases:
         playbook, ref, labels = re.match(r'System run: find the "([^"]+)" skill .* reference "([^"]+)"\. Labels: ([^.]+)\.', case["user"]).groups()
         assert case["user"] == first_message(playbook, ref, () if labels == "none" else tuple(labels.split(", "))), case["id"]
+
+
+def test_a_replayed_skill_search_shows_the_model_the_domains_playbooks_with_their_own_descriptions():
+    """Without a skills index the replay answered "No skills catalog is available" and a case about what the model does after a search measured the wrong thing."""
+    case = next(c for c in CASES["finance"] if c["id"] == "worklist-loads-the-playbook")
+
+    messages = check.build_messages("finance", case, SYSTEM)
+
+    result = messages[-1]["content"]
+    assert messages[-1]["role"] == "tool" and "- daily-bank-check: The daily bank check" in result
+    assert "No skills catalog" not in result
