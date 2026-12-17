@@ -32,7 +32,7 @@
 # (.github/dependabot.yml), `apt-get upgrade` below runs whenever that layer is rebuilt, and CI's Trivy image gate
 # fails if the pinned base ages into a fixable CRITICAL. Bump it by merging that PR, or by hand: take the new index digest,
 # change it here and in services/ml-service/Dockerfile, and run `docker build .`.
-FROM python:3.13-slim@sha256:57b29a7c050c4e679e4bea572e14b3965cf4b5839de2da49d55e49ffc4024f39 AS base
+FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS base
 
 # ---- uv: the installer, as a single static binary from its own image, pinned by digest ---------------------------------------
 # The multi-architecture index of the pinned tag (linux/amd64 and linux/arm64, read with `docker buildx imagetools inspect`): the build
@@ -40,7 +40,7 @@ FROM python:3.13-slim@sha256:57b29a7c050c4e679e4bea572e14b3965cf4b5839de2da49d55
 # is pinned the same way. Not the newest release: one is taken once it is two weeks old, and Dependabot's cooldown does not enforce
 # that for a Docker tag (.github/dependabot.yml says how to check). It is copied into the builder stage only. As its own named stage so that
 # Dependabot, which reads `FROM` lines, can see and bump it.
-FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # ---- builder: dependencies only, never shipped ------------------------------------------------------------------------------
 FROM base AS builder
