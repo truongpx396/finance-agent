@@ -159,4 +159,8 @@ def test_the_eval_gateway_cannot_answer_with_another_model():
 
     assert set(config["litellm_settings"]) <= {"drop_params", "num_retries", "request_timeout"}
     assert "router_settings" not in config
-    assert config["model_list"] == dev["model_list"]
+    groq = [e for e in dev["model_list"] if e["litellm_params"]["model"].startswith("groq/")]
+    assert groq, "the dev config has no Groq deployment: this test checks nothing"
+    # Behind its Google keys `chat` has a Groq deployment that would answer when Google refuses, still named `chat`, and be scored as Gemini's. The rest is the dev list.
+    assert config["model_list"] == [e for e in dev["model_list"] if e not in groq]
+    assert {"chat", "chat-medium", "chat-strong"} <= {e["model_name"] for e in config["model_list"]}
