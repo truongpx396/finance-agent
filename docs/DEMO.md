@@ -160,6 +160,7 @@ The bank books the payments on the day the run's file asked it to execute them (
 
 - the ledger (books, holds, callbacks, runs, statements and bank lines),
 - the finance conversations with their checkpoints and ratings, and the team notices,
+- the answers the semantic cache kept for finance (the same question inside the hour would be answered from it, with no tools run),
 - the demo's mail, Mailpit and the drop folder,
 - the claim that made a bank check or a mail run "already started", so the same statement or email starts its run again.
 

@@ -32,7 +32,7 @@ finance-demo-drop:  ## Put the files in DIR (default var/finance-demo), or the o
 	python -m scripts.tools.finance_demo drop $(or $(FILE),$(DIR),var/finance-demo)
 finance-demo-swap:  ## Demo step 1b, the fraud's first move: drop vendors-moved.csv (PayStream's phone replaced) into the inbox; after finance-demo-drop, before the email; needs `make up`
 	python -m scripts.tools.finance_demo drop $(or $(FILE),var/finance-demo/vendors-moved.csv)
-finance-reset:  ## Put the finance demo back to its start from any step: clears the tenant's ledger, finance conversations, notices, demo mail and drop folder, then loads the books again (TENANT=ecorp; ARGS=--dry-run counts only, ARGS=--empty skips the reload); dev only; needs `make up-all`
+finance-reset:  ## Put the finance demo back to its start from any step: clears the tenant's ledger, finance conversations, cached answers, notices, demo mail and drop folder, then loads the books again (TENANT=ecorp; ARGS=--dry-run counts only, ARGS=--empty skips the reload); dev only; needs `make up-all`
 	python -m scripts.tools.finance_reset $(if $(TENANT),--tenant $(TENANT)) $(ARGS)
 
 tool-call-dedup-sweep:  ## Delete stale tool_call_dedup rows past their retention window (cron it)
