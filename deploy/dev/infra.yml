@@ -148,8 +148,9 @@ services:
       - "4000:4000"
     volumes:
       - ./deploy/dev/litellm-config.yaml:/app/config.yaml:ro
-      # sitecustomize.py, auto-imported via PYTHONPATH below, patches three LiteLLM bugs: two tool calls from an ollama_chat model glued into one,
-      # a replayed tool call sent unsigned to a Gemini 4 model, and a Google quota refusal read as a 403, which no other key or fallback answers
+      # sitecustomize.py, auto-imported via PYTHONPATH below, patches four LiteLLM bugs: two tool calls from an ollama_chat model glued into one,
+      # a replayed tool call sent unsigned to a Gemini 4 model, a Google quota refusal read as a 403, which no other key or fallback answers, and a
+      # stream that died after text was sent, repeated on the next key with a model turn last, which Google refuses with a 400
       # (deploy/dev/litellm-patches/sitecustomize.py). The stock image is untouched.
       - ./deploy/dev/litellm-patches:/app/patches:ro
     environment:
