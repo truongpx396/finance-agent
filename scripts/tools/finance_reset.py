@@ -7,9 +7,10 @@ the books again, which is where the script says the demo begins (`--empty` stops
 
 Cleared, each named by the tenant (Principle I): the tenant's finance ledger (bills, vendor names, last-paid accounts, contacts and their baseline, statements and bank lines, holds, calls,
 payment runs, screened batches); every finance conversation with its checkpoints, its exactly-once records, answer trails and feedback, and the queue's claim on a system run's thread; the notices
-of finance and of the mailbox; the demo mailbox's finance and held-back mail, its cursor and Mailpit's messages; the drop folder (inbox, done, refused, outbox).
+of finance and of the mailbox; the demo mailbox's finance and held-back mail, its cursor and Mailpit's messages; the drop folder (inbox, done, refused, outbox); the answers the semantic
+cache kept for the tenant's finance domain (any person's, any embedding identity's).
 
-Not touched: other domains' rows and conversations, the cost meter, traces, Casdoor and the people in it. Development only (`ENVIRONMENT=dev`). Run it with no run in flight: a worker still
+Not touched: other domains' rows and conversations and cached answers, the cost meter, traces, Casdoor and the people in it. Development only (`ENVIRONMENT=dev`). Run it with no run in flight: a worker still
 writing a conversation would put its rows back.
 
     python -m scripts.tools.finance_reset [--tenant ecorp] [--dry-run] [--empty] [--wait 60]
@@ -91,6 +92,7 @@ async def clear_rows(tenant: str, mailbox: str, *, dry_run: bool) -> tuple[dict[
     from app.ports.outbound import feedback
     from app.ports.outbound.checkpointing import checkpointing
     from app.ports.outbound.jobs import turn_queue
+    from app.ports.outbound.retrieval import answer_cache
 
     wire()
     counts: dict[str, int] = {}
@@ -101,6 +103,9 @@ async def clear_rows(tenant: str, mailbox: str, *, dry_run: bool) -> tuple[dict[
             for table, where, params in rows:
                 cur = await conn.execute(f"SELECT count(*) FROM {table} WHERE {where}", params)  # table and clause are this module's constants, never input
                 counts[table] = int((await cur.fetchone() or (0,))[0])
+        # A cached answer replays a step without running its tools (the same question inside the hour is a hit), so a second walk would show the cache, not the agent. Cleared first and
+        # on its own: it names no thread, so a crash after it leaves nothing for the next reset to find, and it does not fail open (an uncleared cache is the thing asked for).
+        counts["answer_cache"] = await answer_cache.get().forget_domain(tenant, DOMAIN, dry_run=dry_run)
         if dry_run:
             return counts, len(threads)
         await checkpointing.get().open()

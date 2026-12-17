@@ -4,6 +4,7 @@ What the demo's steps write is what a second walk trips on: a hold left open lea
 must reach every place a step writes, say whose rows it deletes (the tenant's, and only what the demo made outside the finance tables), and load the books again in an order that works. The statements are
 checked by shape here, as the mail demo's are (they do not prove a real delete); the command itself was run against the live stack."""
 import re
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,8 @@ import pytest
 from app.core.config import settings
 from app.core.system_runs import SUBMISSION_DIGEST
 from app.platform import sql_store
-from app.ports.outbound import storage
+from app.ports.outbound import checkpointing as checkpointing_port
+from app.ports.outbound import retrieval, storage
 from scripts.tools import finance_demo, finance_reset
 from tests.fakes.documents import InMemoryObjectStore
 
@@ -152,6 +154,103 @@ def test_refused_accounts_are_the_reloads_problem_with_the_vendor_and_the_reason
     monkeypatch.setattr(finance_demo, "record_accounts", refused)
 
     assert finance_reset.reload_books("ecorp", wait_seconds=30) == ["accounts refused: PayStream: not a vendor in the books"]
+
+
+# --- the answer cache ---------------------------------------------------------------------------------------------------------
+
+
+class _Cache:
+    """The answer cache port: records who it was asked to forget, and can be down."""
+
+    def __init__(self, *, down: bool = False) -> None:
+        self.asked: list[tuple[str, str, bool]] = []
+        self.down = down
+
+    async def forget_domain(self, tenant: str, domain: str, *, dry_run: bool = False) -> int:
+        if self.down:
+            raise ConnectionError("redis is down")
+        self.asked.append((tenant, domain, dry_run))
+        return 4
+
+
+class _Checkpoints:
+    def __init__(self) -> None:
+        self.opened = 0
+
+    async def open(self) -> None:
+        self.opened += 1
+
+    async def close(self) -> None:
+        pass
+
+    async def delete_thread(self, thread: str) -> None:
+        pass
+
+
+@pytest.fixture
+def no_conversations(monkeypatch):
+    """`clear_rows` over a ledger with no conversation in it: every SELECT finds nothing, and the statements it runs are kept so a test can tell a delete from a count."""
+    statements: list[str] = []
+
+    class _Cursor:
+        async def fetchall(self) -> list[Any]:
+            return []
+
+        async def fetchone(self) -> tuple[int]:
+            return (0,)
+
+    class _Connection:
+        async def execute(self, sql: str, params: Any = None) -> _Cursor:
+            statements.append(sql)
+            return _Cursor()
+
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+
+    @asynccontextmanager
+    async def connection():
+        yield _Connection()
+
+    async def close_pool() -> None:
+        pass  # never the real one (see `books`)
+
+    monkeypatch.setattr(finance_reset, "wire", lambda: None)
+    monkeypatch.setattr(sql_store, "get_connection", connection)
+    monkeypatch.setattr(sql_store, "close_pool", close_pool)
+    return statements
+
+
+async def test_the_reset_empties_the_tenants_finance_answers_from_the_cache_and_says_how_many(no_conversations):
+    """A cached answer replays a step with no tool run, so a step tried twice would show the cache and not the agent."""
+    cache, checkpoints = _Cache(), _Checkpoints()
+
+    with retrieval.answer_cache.overriding(cache), checkpointing_port.checkpointing.overriding(checkpoints):
+        counts, threads = await finance_reset.clear_rows("ecorp", "team@orbitly.example", dry_run=False)
+
+    assert cache.asked == [("ecorp", "finance", False)]
+    assert counts["answer_cache"] == 4 and threads == 0
+    assert any(sql.startswith("DELETE FROM fin_bank_lines") for sql in no_conversations), "the ledger was cleared in the same run"
+
+
+async def test_a_dry_run_counts_the_cached_answers_and_deletes_nothing(no_conversations):
+    cache = _Cache()
+
+    with retrieval.answer_cache.overriding(cache):
+        counts, _ = await finance_reset.clear_rows("ecorp", "team@orbitly.example", dry_run=True)
+
+    assert cache.asked == [("ecorp", "finance", True)] and counts["answer_cache"] == 4
+    assert not any(sql.startswith("DELETE") for sql in no_conversations)
+
+
+async def test_a_cache_that_cannot_be_reached_stops_the_reset_before_any_row_is_deleted_so_it_can_be_run_again(no_conversations):
+    """The cache fails open for a turn; for the reset an uncleared cache is the one thing it was asked not to leave, and the rows stay for the next run."""
+    checkpoints = _Checkpoints()
+
+    with retrieval.answer_cache.overriding(_Cache(down=True)), checkpointing_port.checkpointing.overriding(checkpoints), pytest.raises(ConnectionError):
+        await finance_reset.clear_rows("ecorp", "team@orbitly.example", dry_run=False)
+
+    assert not any(sql.startswith("DELETE") for sql in no_conversations) and checkpoints.opened == 0
 
 
 # --- how the command ends ---------------------------------------------------------------------------------------------------
