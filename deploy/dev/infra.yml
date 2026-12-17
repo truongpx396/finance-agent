@@ -160,6 +160,10 @@ services:
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
       GOOGLE_API_KEY_BACKUP1: ${GOOGLE_API_KEY_BACKUP1:-}
       GOOGLE_API_KEY_BACKUP2: ${GOOGLE_API_KEY_BACKUP2:-}
+      # A Groq key: the last layer of `chat` and `chat-medium` and the whole of `chat-backup` (litellm-config.yaml, "GROQ LAST LAYER"). Set it or delete
+      # those entries: without it a failed Google call is reported as Groq's 401, which the app does not retry. The free tier is 100 requests a day and
+      # 8,000 tokens a minute per model. Put it in .env, never here.
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
       # Proxy-level Langfuse logging.
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse-web:3000}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}

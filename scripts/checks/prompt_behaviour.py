@@ -6,7 +6,7 @@ call, what to refuse, what to ignore) was not measured by anything. This sends o
 with what the graph itself would send: the composed system prompt, the domain's bound tool schemas, retrieved text framed and attached
 by the same functions the agent node uses, and, for a replayed tool call, the real tool's output over fake data, at temperature 0. No
 tool with an effect runs. It goes to whatever serves the `chat` alias: a hosted model through the running gateway (`make up`; each case is
-one request of the provider's quota), an Ollama model directly, with the alias's options (`--alias chat-backup`).
+one request of the provider's quota), an Ollama model directly, with the alias's options (`--alias chat-local`).
 
     python -m scripts.checks.prompt_behaviour                        # every domain, the `chat` alias's model
     python -m scripts.checks.prompt_behaviour --domain ops --repeat 3
